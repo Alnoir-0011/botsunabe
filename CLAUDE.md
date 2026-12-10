@@ -47,6 +47,8 @@
 | API・ログイン | Cloudflare Workers（TypeScript） |
 | 鍋の進行・リアルタイム | Durable Objects（鍋ごとに1つ。WebSocket の休止機能とアラームを使う） |
 | 永続データ | D1（SQLite）。ユーザー、手札置き場の札、鍋の記録 |
+| API のルーティング | Hono（`src/worker/app.ts`） |
+| DB へのアクセス | Drizzle ORM。D1 と鍋の Durable Object の SQLite の両方で使う |
 | ログイン | GitHub・Google の OAuth を Workers 上で自前実装（外部の認証サービスは使わない） |
 | AI | OpenAI API の小型モデルを、鍋の Durable Object から呼ぶ |
 
@@ -64,12 +66,24 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - Worker の設定（バインディング、Durable Object、静的アセットの配信）は `cloudflare.config.ts` に書きます
 - 自分の Worker の Durable Object は `env` ではなく `ctx.exports.Pot` から使います。テストでは `import { exports } from "cloudflare:workers"` の `exports.Pot` を使います
 - `Env` の型は `cf workers types` が `.cloudflare/types/index.d.ts` に生成します。このファイルは Git に入れません。設定を変えたら `pnpm run typecheck` で作り直します
-- D1 のマイグレーションは `migrations/` に置きます。テストでは実行前に自動で適用されます
 - `cf` は 2026-12 時点でオープンベータで、仕様が変わることがあります。設定の書き方は記憶に頼らず、`node_modules/cf` の型定義か公式ドキュメントで確かめます
-- D1 は名前だけの紐付けで、Cloudflare 上の D1 はまだ作っていません。名前だけで紐付けたときに `cf deploy` が既存の同名 DB をどう扱うかは公式ドキュメントに書かれていないため、`deploy` スクリプトは置いていません。D1 を作り、`cloudflare.config.ts` の `bindings.d1()` に `id` を書いてから足します
+- Cloudflare 上の D1 はまだ作っていません。`cloudflare.config.ts` の `bindings.d1()` の `id` は、ローカル用の固定 UUID（`00000000-0000-4000-8000-000000000000`）です。D1 を作ったら、`id` と `package.json` の `db:migrate:local`・`e2e:server` の UUID を本物に置き換えます（ローカルの DB も別のものになるので、`db:migrate:local` で当て直します）。`deploy` スクリプトは、そのときに足します
 - Worker が処理する経路は、OAuth のコールバックや WebSocket も含めて、すべて `/api/` の下に置きます。`cloudflare.config.ts` の `runWorkerFirst` が `/api/*` だけなので、それ以外の経路は静的アセットが先に応答し、SPA の `index.html` が返ります
 - HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。画面を作るときに、静的アセットの `_headers` ファイルで付けます
 - API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）
+
+### DB とマイグレーション
+
+DB へのアクセスには Drizzle ORM を使います。スキーマを TypeScript で書き、`pnpm run db:generate` で SQL のマイグレーションを生成します。マイグレーションを手で書き換えません。
+
+| 対象 | スキーマ | マイグレーション | 適用 |
+| --- | --- | --- | --- |
+| D1 | `src/worker/db/schema.ts` | `migrations/`（`drizzle.config.ts`） | 開発は `pnpm run db:migrate:local`。テストと E2E は実行前に自動 |
+| 鍋の Durable Object | `src/worker/pot/schema.ts` | `src/worker/pot/migrations/`（`drizzle.pot.config.ts`） | 鍋の起動時に自動（`Pot` のコンストラクター） |
+
+- 開発サーバーの D1 はローカル（`.cloudflare/state`）にあり、Cloudflare 上の D1 には繋がりません。マイグレーションを生成したら、`pnpm run db:migrate:local` で開発用の DB に当てます
+- `migrations/meta/` と `src/worker/pot/migrations/` の中身は drizzle-kit の生成物です。Biome の対象から外しています（`migrations.d.ts` だけは手書き）
+- Drizzle は 0.45（安定版）を使っています。1.0 ではマイグレーションの置き方が `<dir>/<名前>/migration.sql` に変わります。上げるときは、`cf d1 migrations apply` の `--pattern` と、`readD1Migrations` の `migrationsPattern` を合わせて変えます
 
 ### ローカルのシークレット
 
@@ -83,6 +97,8 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 | --- | --- |
 | `src/worker/` | Worker（API、ログイン）と Durable Object |
 | `src/client/` | React の画面 |
+| `src/worker/db/` | D1 のスキーマ |
+| `src/worker/pot/` | 鍋の Durable Object のスキーマとマイグレーション |
 | `migrations/` | D1 のマイグレーション |
 | `test/worker/`、`test/client/` | Vitest のセットアップ |
 | `e2e/` | Playwright の E2E テスト |
@@ -103,7 +119,9 @@ Worker と画面で共有する型が必要になったら `src/shared/` を作�
 | `pnpm run format` | Biome で書式を直す |
 | `pnpm run test` | Vitest（Worker と画面）を実行する |
 | `pnpm run test:watch` | Vitest を監視モードで実行する |
-| `pnpm run test:e2e` | Playwright の E2E を実行する。開発サーバーはポート 5174 で自動起動し、データは保存しない |
+| `pnpm run test:e2e` | Playwright の E2E を実行する。開発サーバーはポート 5174 で自動起動する。E2E 専用の DB（`.cloudflare/state-e2e`）を毎回作り直してマイグレーションを当てる |
+| `pnpm run db:generate` | スキーマから D1 と鍋のマイグレーションを生成する |
+| `pnpm run db:migrate:local` | 開発用のローカル D1 にマイグレーションを当てる |
 
 クローンした直後は、`pnpm install` のあとに `pnpm exec playwright install chromium` で E2E 用のブラウザを入れます。
 
@@ -121,6 +139,9 @@ Worker と画面で共有する型が必要になったら `src/shared/` を作�
 - `vitest.config.ts` の `include` に当たらないテストは、黙って実行されません。`src/shared/` などの新しい場所にテストを置くときは、どのプロジェクトで実行するかを決めて `include` に足し、テストの件数が増えたことを確かめます
 - テスト用の型（`cloudflare:test`、`TEST_MIGRATIONS`）は `tsconfig.worker-test.json` でだけ有効です。本番の Worker のコードで使うと `typecheck` が失敗します
 - 秘匿性のルール（下の章）は、Worker のテストで確かめます。WebSocket で各参加者に届いたメッセージに、手札の中身や未公開の割り当てが含まれないことを検証します
+- Worker のテストから外部への通信（OpenAI など）は、MSW（`@msw/cloudflare`）で差し替えます。`test/worker/network.ts` の `network.use()` でハンドラーを登録します。鍋の Durable Object の中から呼んだ通信も差し替えられます
+- 差し替えていない外部への通信があると、そのテストは失敗します（`test/worker/mock-network.ts`）。本物の OpenAI をテストから呼ばないためです
+- OpenAI に送ったリクエストの本文は、MSW のハンドラーで取り出して検証できます。札の主の名前を送っていないこと、札の文を `<cards>` タグで囲んでいることは、この方法で確かめます
 - Markdown は Biome の対象外です（`docs/` は Claude Docs の写しのため）
 
 ## 秘匿性のルール（必須）

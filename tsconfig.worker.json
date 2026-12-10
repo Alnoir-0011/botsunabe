@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2024"],
+    "types": []
+  },
+  "include": ["src/worker", "cloudflare.config.ts", ".cloudflare/types/index.d.ts"],
+  "exclude": ["src/worker/**/*.test.ts"]
+}

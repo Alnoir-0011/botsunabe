@@ -57,6 +57,72 @@
 - D1 と Durable Object をまたぐ参照には外部キー制約がかかりません。整合性はアプリ側で保ちます
 - 費用は既存の Workers Paid プラン（月額5ドル）の範囲に収めます。1つの鍋で呼べる生成の回数は「ラウンド数 + 焦げたラウンドごとに1回の煮込み直し」までです
 
+### Cloudflare の設定とツール
+
+Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wrangler と `wrangler.jsonc` は使いません（Vite プラグイン v2 は `wrangler.jsonc` を読まず、v2 でビルドしたものは Wrangler ではデプロイできないため）。
+
+- Worker の設定（バインディング、Durable Object、静的アセットの配信）は `cloudflare.config.ts` に書きます
+- 自分の Worker の Durable Object は `env` ではなく `ctx.exports.Pot` から使います。テストでは `import { exports } from "cloudflare:workers"` の `exports.Pot` を使います
+- `Env` の型は `cf workers types` が `.cloudflare/types/index.d.ts` に生成します。このファイルは Git に入れません。設定を変えたら `pnpm run typecheck` で作り直します
+- D1 のマイグレーションは `migrations/` に置きます。テストでは実行前に自動で適用されます
+- `cf` は 2026-12 時点でオープンベータで、仕様が変わることがあります。設定の書き方は記憶に頼らず、`node_modules/cf` の型定義か公式ドキュメントで確かめます
+- D1 は名前だけの紐付けで、Cloudflare 上の D1 はまだ作っていません。名前だけで紐付けたときに `cf deploy` が既存の同名 DB をどう扱うかは公式ドキュメントに書かれていないため、`deploy` スクリプトは置いていません。D1 を作り、`cloudflare.config.ts` の `bindings.d1()` に `id` を書いてから足します
+- Worker が処理する経路は、OAuth のコールバックや WebSocket も含めて、すべて `/api/` の下に置きます。`cloudflare.config.ts` の `runWorkerFirst` が `/api/*` だけなので、それ以外の経路は静的アセットが先に応答し、SPA の `index.html` が返ります
+- HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。画面を作るときに、静的アセットの `_headers` ファイルで付けます
+- API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）
+
+### ローカルのシークレット
+
+- ローカルのシークレットは `.dev.vars` か `.env` に置きます。どちらも Vite プラグインが Worker の変数として読み、`.gitignore` で Git から外しています。共有したい項目名は `.dev.vars.example` か `.env.example` に書きます
+- 名前を `VITE_` で始めません。`VITE_` で始まる変数は Vite が画面のバンドルに埋め込み、ブラウザに出ます
+- シークレットは `cloudflare.config.ts` の `env` に `bindings.secret()` で宣言します
+
+## ディレクトリ構成
+
+| パス | 内容 |
+| --- | --- |
+| `src/worker/` | Worker（API、ログイン）と Durable Object |
+| `src/client/` | React の画面 |
+| `migrations/` | D1 のマイグレーション |
+| `test/worker/`、`test/client/` | Vitest のセットアップ |
+| `e2e/` | Playwright の E2E テスト |
+
+Worker と画面で共有する型が必要になったら `src/shared/` を作ります。
+
+## 開発コマンド
+
+パッケージマネージャーは pnpm です。Node のバージョンは `.node-version` にあります。
+
+| コマンド | 内容 |
+| --- | --- |
+| `pnpm run dev` | 開発サーバー（Vite + workerd）。画面と `/api/*` を同じポートで返す |
+| `pnpm run build` | 本番ビルド。出力は `.cloudflare/output/` |
+| `pnpm run preview` | 本番ビルドを workerd で動かして確かめる |
+| `pnpm run typecheck` | `Env` の型を生成してから、Worker（本番とテストを別々に）・画面・設定ファイルを型チェックする |
+| `pnpm run lint` | Biome で Lint と書式を確かめる |
+| `pnpm run format` | Biome で書式を直す |
+| `pnpm run test` | Vitest（Worker と画面）を実行する |
+| `pnpm run test:watch` | Vitest を監視モードで実行する |
+| `pnpm run test:e2e` | Playwright の E2E を実行する。開発サーバーはポート 5174 で自動起動し、データは保存しない |
+
+クローンした直後は、`pnpm install` のあとに `pnpm exec playwright install chromium` で E2E 用のブラウザを入れます。
+
+変更を終えたら、`typecheck`、`lint`、`test` がすべて通ることを確かめます。
+
+## テスト方針
+
+| 層 | ツール | 置き場所 | 対象 |
+| --- | --- | --- | --- |
+| Worker・Durable Object・D1 | Vitest + `@cloudflare/vitest-plugin` | `src/worker/**/*.test.ts` | API、鍋の進行、WebSocket のメッセージ、D1 への読み書き。本番と同じ workerd の中で動く |
+| 画面 | Vitest + React Testing Library（jsdom） | `src/client/**/*.test.{ts,tsx}` | コンポーネントの表示と操作 |
+| E2E | Playwright（Chromium） | `e2e/*.spec.ts` | 複数の参加者で鍋を遊ぶ流れ。今はローカルだけで実行する |
+
+- テストはテスト対象のファイルの隣に置きます。特定のファイルではなく紐付けや設定を確かめるテストは、確かめる対象を名前にします（例: `d1-binding.test.ts`）
+- `vitest.config.ts` の `include` に当たらないテストは、黙って実行されません。`src/shared/` などの新しい場所にテストを置くときは、どのプロジェクトで実行するかを決めて `include` に足し、テストの件数が増えたことを確かめます
+- テスト用の型（`cloudflare:test`、`TEST_MIGRATIONS`）は `tsconfig.worker-test.json` でだけ有効です。本番の Worker のコードで使うと `typecheck` が失敗します
+- 秘匿性のルール（下の章）は、Worker のテストで確かめます。WebSocket で各参加者に届いたメッセージに、手札の中身や未公開の割り当てが含まれないことを検証します
+- Markdown は Biome の対象外です（`docs/` は Claude Docs の写しのため）
+
 ## 秘匿性のルール（必須）
 
 このアプリの価値は「札の中身を伏せたまま混ぜる」ことにあります。画面で隠すだけでは足りません。次のルールは、HTTP レスポンスと WebSocket のメッセージの中身についてのルールです。

@@ -21,7 +21,7 @@ export default defineConfig(async () => {
           test: {
             name: "worker",
             include: ["src/worker/**/*.test.ts"],
-            setupFiles: ["./test/worker/apply-migrations.ts"],
+            setupFiles: ["./test/worker/apply-migrations.ts", "./test/worker/mock-network.ts"],
           },
         },
         {

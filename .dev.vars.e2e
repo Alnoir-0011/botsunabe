@@ -1,0 +1,2 @@
+# .dev.vars に任せないのは、開発用に置いた本物のキーが E2E に入るため。偽の値だけを書く
+OPENAI_API_KEY=e2e-dummy

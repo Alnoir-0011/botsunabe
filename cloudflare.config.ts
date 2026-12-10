@@ -1,4 +1,5 @@
 import { bindings, defineConfig, exports } from "cf/config";
+import { LOCAL_D1_ID } from "./scripts/local-d1.ts";
 import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
 
 export default defineConfig({
@@ -11,7 +12,8 @@ export default defineConfig({
       runWorkerFirst: ["/api/*"],
     },
     env: {
-      DB: bindings.d1({ name: "botsunabe" }),
+      // 名前だけで紐付けないのは、cf d1 migrations apply --local がローカルでも UUID を必須にするため
+      DB: bindings.d1({ name: "botsunabe", id: LOCAL_D1_ID }),
     },
     exports: {
       Pot: exports.durableObject({ storage: "sqlite" }),

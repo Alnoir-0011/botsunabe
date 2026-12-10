@@ -14,14 +14,19 @@ export default defineConfig(async () => {
             cloudflareTest({
               config: true,
               miniflare: {
-                bindings: { TEST_MIGRATIONS: migrations },
+                bindings: {
+                  TEST_MIGRATIONS: migrations,
+                  // .dev.vars・.env・シェルの値に任せないのは、開発用に置いた本物のキーがテストに入るため。
+                  // bindings はそのどれよりも優先される
+                  OPENAI_API_KEY: "test-dummy",
+                },
               },
             }),
           ],
           test: {
             name: "worker",
             include: ["src/worker/**/*.test.ts"],
-            setupFiles: ["./test/worker/apply-migrations.ts"],
+            setupFiles: ["./test/worker/apply-migrations.ts", "./test/worker/mock-network.ts"],
           },
         },
         {

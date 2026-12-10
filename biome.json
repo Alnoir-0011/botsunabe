@@ -7,7 +7,12 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["**", "!**/*.md"]
+    "includes": [
+      "**",
+      "!**/*.md",
+      "!**/migrations/meta",
+      "!src/worker/pot/migrations/migrations.js"
+    ]
   },
   "formatter": {
     "enabled": true,

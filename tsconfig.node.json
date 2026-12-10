@@ -8,9 +8,11 @@
     "vite.config.ts",
     "vitest.config.ts",
     "playwright.config.ts",
+    "playwright.preview.config.ts",
     "drizzle.config.ts",
     "drizzle.pot.config.ts",
     "scripts",
-    "e2e"
+    "e2e",
+    "e2e-preview"
   ]
 }

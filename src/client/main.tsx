@@ -1,14 +1,21 @@
+import "@fontsource/dela-gothic-one/400.css";
+import "@fontsource/zen-kaku-gothic-new/400.css";
+import "@fontsource/zen-kaku-gothic-new/700.css";
+import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { createAppRouter } from "./router.ts";
 
 const root = document.getElementById("root");
 if (!root) {
   throw new Error("#root が見つかりません");
 }
 
+const router = createAppRouter();
+
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <App router={router} />
   </StrictMode>,
 );

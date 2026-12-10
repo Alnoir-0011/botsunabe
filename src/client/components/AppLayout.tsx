@@ -1,0 +1,12 @@
+import type { ReactNode } from "react";
+
+export function AppLayout({ children }: { children: ReactNode }) {
+  return (
+    <div className="min-h-dvh bg-surface text-ink">
+      <header className="mx-auto max-w-2xl px-4 py-3">
+        <p className="font-display text-lg">没鍋</p>
+      </header>
+      <main className="mx-auto max-w-2xl px-4 py-6">{children}</main>
+    </div>
+  );
+}

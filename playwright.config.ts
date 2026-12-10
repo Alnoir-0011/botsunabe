@@ -8,7 +8,7 @@ export default defineConfig({
   use: { baseURL },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: `pnpm exec vite --mode e2e --port ${port} --strictPort`,
+    command: `pnpm run e2e:server --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: false,
   },

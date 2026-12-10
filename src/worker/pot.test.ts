@@ -19,3 +19,17 @@ describe("Pot", () => {
     expect(result).toEqual({ one: 1 });
   });
 });
+
+describe("Pot のマイグレーション", () => {
+  it("鍋が起動したときに Drizzle のマイグレーションを適用する", async () => {
+    const stub = exports.Pot.getByName("migration-test");
+
+    const tables = await runInDurableObject(stub, (_instance, state) => {
+      return state.storage.sql
+        .exec("SELECT name FROM sqlite_master WHERE name = '__drizzle_migrations'")
+        .toArray();
+    });
+
+    expect(tables).toEqual([{ name: "__drizzle_migrations" }]);
+  });
+});

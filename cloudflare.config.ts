@@ -11,7 +11,9 @@ export default defineConfig({
       runWorkerFirst: ["/api/*"],
     },
     env: {
-      DB: bindings.d1({ name: "botsunabe" }),
+      // 名前だけで紐付けないのは、cf d1 migrations apply --local がローカルでも UUID を必須にするため。
+      // 本物の D1 を作るまではローカル用の UUID を置く（package.json の db:migrate:local と同じ値）
+      DB: bindings.d1({ name: "botsunabe", id: "00000000-0000-4000-8000-000000000000" }),
     },
     exports: {
       Pot: exports.durableObject({ storage: "sqlite" }),

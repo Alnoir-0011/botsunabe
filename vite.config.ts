@@ -6,8 +6,8 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     cloudflare({
-      // E2E 用に別の保存先を用意しないのは、前回の実行で残ったデータが次の E2E の結果を変えるため
-      persistState: mode !== "e2e",
+      // E2E で保存しない設定にしないのは、保存しない DB には cf d1 migrations apply を当てられないため
+      persistState: mode === "e2e" ? { path: ".cloudflare/state-e2e" } : true,
     }),
   ],
 }));

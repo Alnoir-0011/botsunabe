@@ -67,10 +67,11 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - 自分の Worker の Durable Object は `env` ではなく `ctx.exports.Pot` から使います。テストでは `import { exports } from "cloudflare:workers"` の `exports.Pot` を使います
 - `Env` の型は `cf workers types` が `.cloudflare/types/index.d.ts` に生成します。このファイルは Git に入れません。設定を変えたら `pnpm run typecheck` で作り直します
 - `cf` は 2026-12 時点でオープンベータで、仕様が変わることがあります。設定の書き方は記憶に頼らず、`node_modules/cf` の型定義か公式ドキュメントで確かめます
-- Cloudflare 上の D1 はまだ作っていません。`cloudflare.config.ts` の `bindings.d1()` の `id` は、ローカル用の固定 UUID（`00000000-0000-4000-8000-000000000000`）です。D1 を作ったら、`id` と `package.json` の `db:migrate:local`・`e2e:server` の UUID を本物に置き換えます（ローカルの DB も別のものになるので、`db:migrate:local` で当て直します）。`deploy` スクリプトは、そのときに足します
+- Cloudflare 上の D1 はまだ作っていません。`cloudflare.config.ts` の `bindings.d1()` の `id` は、`scripts/local-d1.ts` のローカル用の固定 UUID です。ローカルにマイグレーションを当てるスクリプト（`scripts/migrate-local-d1.ts`）も同じ値を読みます。D1 を作ったら `scripts/local-d1.ts` の値を本物の ID に置き換え、`pnpm run db:migrate:local` で当て直します（ローカルの DB も別のものになるため）。`deploy` スクリプトは、そのときに足します
 - Worker が処理する経路は、OAuth のコールバックや WebSocket も含めて、すべて `/api/` の下に置きます。`cloudflare.config.ts` の `runWorkerFirst` が `/api/*` だけなので、それ以外の経路は静的アセットが先に応答し、SPA の `index.html` が返ります
 - HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。画面を作るときに、静的アセットの `_headers` ファイルで付けます
-- API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）
+- API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）。Hono は GET の経路に HEAD でも応答し、`Allow` にも HEAD を含めます
+- API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`404`、`405`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
 
 ### DB とマイグレーション
 
@@ -82,7 +83,7 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | 鍋の Durable Object | `src/worker/pot/schema.ts` | `src/worker/pot/migrations/`（`drizzle.pot.config.ts`） | 鍋の起動時に自動（`Pot` のコンストラクター） |
 
 - 開発サーバーの D1 はローカル（`.cloudflare/state`）にあり、Cloudflare 上の D1 には繋がりません。マイグレーションを生成したら、`pnpm run db:migrate:local` で開発用の DB に当てます
-- `migrations/meta/` と `src/worker/pot/migrations/` の中身は drizzle-kit の生成物です。Biome の対象から外しています（`migrations.d.ts` だけは手書き）
+- `migrations/meta/`、`src/worker/pot/migrations/meta/`、`src/worker/pot/migrations/migrations.js` は drizzle-kit の生成物なので、Biome の対象から外しています。`src/worker/pot/migrations/migrations.d.ts` は手書きで、Biome の対象です。生成される `.sql` は Biome が扱わない形式です
 - Drizzle は 0.45（安定版）を使っています。1.0 ではマイグレーションの置き方が `<dir>/<名前>/migration.sql` に変わります。上げるときは、`cf d1 migrations apply` の `--pattern` と、`readD1Migrations` の `migrationsPattern` を合わせて変えます
 
 ### ローカルのシークレット
@@ -90,6 +91,18 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 - ローカルのシークレットは `.dev.vars` か `.env` に置きます。どちらも Vite プラグインが Worker の変数として読み、`.gitignore` で Git から外しています。共有したい項目名は `.dev.vars.example` か `.env.example` に書きます
 - 名前を `VITE_` で始めません。`VITE_` で始まる変数は Vite が画面のバンドルに埋め込み、ブラウザに出ます
 - シークレットは `cloudflare.config.ts` の `env` に `bindings.secret()` で宣言します
+- テストと E2E には、本物のシークレットを入れません。シークレットを足すときは、次の2か所に偽の値も足します
+  - Vitest: `vitest.config.ts` の `miniflare.bindings`。`.dev.vars`・`.env`・シェルの環境変数のどれよりも優先されます
+  - E2E: `.dev.vars.e2e`（Git に入れる。偽の値だけを書く）。E2E（mode `e2e`）では `.dev.vars` とシェルの環境変数より優先されます。外部 API の接続先も、このファイルでスタブに向けます
+
+### 依存パッケージ
+
+- pnpm は、公開から1日（`minimumReleaseAge` の既定値 1440 分）たっていない版を入れません
+- やむをえず例外にするときは、`pnpm-workspace.yaml` の `minimumReleaseAgeExclude` に版まで指定して足し、理由と外す時期をここに書きます
+
+| 例外 | 理由 | 外す時期 |
+| --- | --- | --- |
+| `hono@5.0.1` | 採用を決めた時点の最新版で、公開から1日たっていなかった（2026-12-10T07:16Z 公開） | 2026-12-11 16:16（日本時間）以降。外したら `pnpm install` が通ることを確かめる |
 
 ## ディレクトリ構成
 
@@ -100,6 +113,7 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | `src/worker/db/` | D1 のスキーマ |
 | `src/worker/pot/` | 鍋の Durable Object のスキーマとマイグレーション |
 | `migrations/` | D1 のマイグレーション |
+| `scripts/` | 開発用の Node スクリプト（ローカル用の D1 の UUID と、ローカルへのマイグレーションの適用） |
 | `test/worker/`、`test/client/` | Vitest のセットアップ |
 | `e2e/` | Playwright の E2E テスト |
 
@@ -139,8 +153,8 @@ Worker と画面で共有する型が必要になったら `src/shared/` を作�
 - `vitest.config.ts` の `include` に当たらないテストは、黙って実行されません。`src/shared/` などの新しい場所にテストを置くときは、どのプロジェクトで実行するかを決めて `include` に足し、テストの件数が増えたことを確かめます
 - テスト用の型（`cloudflare:test`、`TEST_MIGRATIONS`）は `tsconfig.worker-test.json` でだけ有効です。本番の Worker のコードで使うと `typecheck` が失敗します
 - 秘匿性のルール（下の章）は、Worker のテストで確かめます。WebSocket で各参加者に届いたメッセージに、手札の中身や未公開の割り当てが含まれないことを検証します
-- Worker のテストから外部への通信（OpenAI など）は、MSW（`@msw/cloudflare`）で差し替えます。`test/worker/network.ts` の `network.use()` でハンドラーを登録します。鍋の Durable Object の中から呼んだ通信も差し替えられます
-- 差し替えていない外部への通信があると、そのテストは失敗します（`test/worker/mock-network.ts`）。本物の OpenAI をテストから呼ばないためです
+- Worker のテストから外部への通信（OpenAI など）は、MSW（`@msw/cloudflare`）で差し替えます。`test/worker/network.ts` の `network.use()` でハンドラーを登録します。鍋の Durable Object の中から呼んだ通信も差し替えられます（`src/worker/outbound-mock.test.ts` で確かめています）
+- 差し替えていない外部への通信は、本物の外部へ届かずに `500` で終わり、そのテストは失敗します（`test/worker/network.ts` の `onUnhandledFrame` と `test/worker/mock-network.ts`）。テストの終了後に起きた通信も止めます。本物の OpenAI をテストから呼ばないためです
 - OpenAI に送ったリクエストの本文は、MSW のハンドラーで取り出して検証できます。札の主の名前を送っていないこと、札の文を `<cards>` タグで囲んでいることは、この方法で確かめます
 - Markdown は Biome の対象外です（`docs/` は Claude Docs の写しのため）
 

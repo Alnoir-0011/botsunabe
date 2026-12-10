@@ -17,7 +17,7 @@ describe("GET 以外の /api/health", () => {
     });
 
     expect(response.status).toBe(405);
-    expect(response.headers.get("Allow")).toBe("GET");
+    expect(response.headers.get("Allow")).toBe("GET, HEAD");
   });
 });
 

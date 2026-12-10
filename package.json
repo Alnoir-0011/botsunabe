@@ -15,9 +15,14 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "e2e:server": "rm -rf .cloudflare/state-e2e && cf d1 migrations apply 00000000-0000-4000-8000-000000000000 --local --persist-to .cloudflare/state-e2e && vite --mode e2e",
+    "db:generate": "drizzle-kit generate && drizzle-kit generate --config drizzle.pot.config.ts",
+    "db:migrate:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000000 --local"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -25,6 +30,7 @@
     "@biomejs/biome": "^2.6.10",
     "@cloudflare/vite-plugin": "^2.0.1",
     "@cloudflare/vitest-plugin": "^1.11.1",
+    "@msw/cloudflare": "^0.2.0",
     "@playwright/test": "^1.65.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
@@ -33,7 +39,9 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "cf": "^1.0.0",
+    "drizzle-kit": "^0.31.11",
     "jsdom": "^31.0.1",
+    "msw": "^3.0.10",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"

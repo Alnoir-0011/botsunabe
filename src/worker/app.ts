@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import { methodNotAllowed } from "hono/method-not-allowed";
+import { apiHeaders } from "./api-headers.ts";
 import { handleError } from "./error-handler.ts";
 
 export const app = new Hono<{ Bindings: Env }>().basePath("/api");
 
+app.use(apiHeaders);
 app.use(
   methodNotAllowed({
     app,

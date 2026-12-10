@@ -1,15 +1,21 @@
 import { expect, test } from "@playwright/test";
 
-test("トップ画面にアプリ名が表示される", async ({ page }) => {
+test("トップ画面に手札置き場が表示される", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page.getByRole("heading", { level: 1, name: "没鍋" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "手札置き場" })).toBeVisible();
 });
 
-test("API 以外のパスを直接開いても画面が表示される", async ({ page }) => {
+test("API 以外のパスを直接開いても、その経路の画面が表示される", async ({ page }) => {
   await page.goto("/pots/example");
 
-  await expect(page.getByRole("heading", { level: 1, name: "没鍋" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "待合" })).toBeVisible();
+});
+
+test("API をブラウザで直接開くと、画面ではなく API が応答する", async ({ page }) => {
+  const response = await page.goto("/api/health");
+
+  expect(await response?.json()).toEqual({ ok: true });
 });
 
 test("API が稼働している", async ({ request }) => {

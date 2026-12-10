@@ -69,9 +69,54 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - `cf` は 2026-12 時点でオープンベータで、仕様が変わることがあります。設定の書き方は記憶に頼らず、`node_modules/cf` の型定義か公式ドキュメントで確かめます
 - Cloudflare 上の D1 はまだ作っていません。`cloudflare.config.ts` の `bindings.d1()` の `id` は、`scripts/local-d1.ts` のローカル用の固定 UUID です。ローカルにマイグレーションを当てるスクリプト（`scripts/migrate-local-d1.ts`）も同じ値を読みます。D1 を作ったら `scripts/local-d1.ts` の値を本物の ID に置き換え、`pnpm run db:migrate:local` で当て直します（ローカルの DB も別のものになるため）。`deploy` スクリプトは、そのときに足します
 - Worker が処理する経路は、OAuth のコールバックや WebSocket も含めて、すべて `/api/` の下に置きます。`cloudflare.config.ts` の `runWorkerFirst` が `/api/*` だけなので、それ以外の経路は静的アセットが先に応答し、SPA の `index.html` が返ります
-- HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。画面を作るときに、静的アセットの `_headers` ファイルで付けます
+- HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。静的アセットの `public/_headers` で付けます
+- `/api/` のレスポンスには、`src/worker/api-headers.ts` が `Cache-Control: no-store` と `X-Content-Type-Options: nosniff` を付けます（`_headers` は Worker のレスポンスにかからないため）
 - API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）。Hono は GET の経路に HEAD でも応答し、`Allow` にも HEAD を含めます
 - API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`404`、`405`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
+
+### 画面
+
+| 役割 | 使うもの |
+| --- | --- |
+| ルーター | TanStack Router（ファイルベース。`src/client/routes/`） |
+| API の結果 | TanStack Query（`QueryClientProvider` は `src/client/App.tsx`） |
+| 鍋の状態 | サーバーがその人向けの全体を毎回送り、鍋の部屋の Context でそのまま置き換える。差分は送らない |
+| スタイル | Tailwind CSS v4。色とフォントは `src/client/styles.css` の `@theme`（色は仮） |
+| フォント | Fontsource の Dela Gothic One（`font-display`）と Zen Kaku Gothic New（本文）を自前で配信する。外部から読み込まない |
+
+| 画面 | 経路 |
+| --- | --- |
+| S-01 手札置き場 | `/` |
+| S-02 没鍋を開く | `/pots/new` |
+| S-03 参加 | `/join/$inviteToken` |
+| S-04〜S-07 鍋の部屋 | `/pots/$potId`（`PotRoom` が段階で切り替える） |
+| S-08 登録の案内 | `/pots/$potId/register` |
+| S-09 履歴 | `/history` |
+| S-10 鍋の記録 | `/history/$recordId` |
+
+- `src/client/routes/` には経路の定義だけを置き、画面は `src/client/screens/` に置きます。`routes/` にはテストを置きません（経路のファイルとして読まれ、`Route` を export していないという警告が出るため）
+- `src/client/routeTree.gen.ts` は自動生成で、Git に入れます。手で書き換えません。経路を足したり消したりしたら、`pnpm run dev` か `pnpm run build` で生成し直してから `typecheck` します
+- S-08 を鍋の部屋の子の経路にしているのは、鍋が閉じる前に登録する必要があるためです。鍋との接続は、親の経路 `pots.$potId.tsx` で持ちます
+- `PotRoom` は今、経路から `waiting` を固定で受け取ります。サーバーの鍋の状態との対応付けは、鍋の状態を実装するときに決めます
+- `/api/` の下への移動（OAuth の開始など）は、ルーターの `Link` ではなく `<a href>` を使います
+- 経路に ID を足したら、`beforeLoad` で `src/client/lib/rejectUnsafeId.ts` を呼びます。ルーターは `%2F` を `/` に戻して渡すため、そのまま API の URL に埋め込むと別の経路を呼べます。URL を組み立てるときは `encodeURIComponent` も通します
+- 招待トークンは URL に残ります。参加の画面を作るときは、参加できたら `replace` で鍋の部屋へ移り、履歴に `/join/...` を残しません
+- 画面の描画に失敗すると「エラーが起きました」が出ます（`router.ts` の `defaultErrorComponent`）
+- ログインとログアウトを作るときは、`QueryClient` のキャッシュを消します（前のユーザーの札が表示されないように）
+- 演出は、OS で動きを減らす設定の人には省略します。CSS は Tailwind の `motion-safe:` / `motion-reduce:`、JavaScript で動かすものは `src/client/lib/useReducedMotion.ts` を使います
+
+#### セキュリティヘッダー
+
+- `_headers` は build・preview・デプロイで適用され、開発サーバーには適用されません。`_headers`、フォント、CSS の読み込み方を変えたら、preview の E2E で確かめます
+- CSP は `default-src 'self'` を起点にしています。外部の読み込み先やインラインのスクリプト・スタイルが必要になったら、先に理由を添えて確認します
+- アセットは小さくても `data:` で埋め込みません（`vite.config.ts` の `assetsInlineLimit: 0`）
+- `Referrer-Policy` は `same-origin` です。`no-referrer` にすると、同じオリジンへのフォーム送信でも `Origin` が `null` になります
+- `form-action 'self'` があるため、フォーム送信から GitHub などへリダイレクトする方式は、ブラウザに止められる可能性があります。ログインを作るときに確かめます。許可先を足すときは、`https:` ではなく相手のオリジンに限ります
+- 本番の準備をするときに決めること:
+  - `Strict-Transport-Security` を足すか
+  - `/assets/*` に長期のキャッシュ（`immutable`）を付けるか。今は毎回再検証します。付ける場合は、存在しない `/assets/` の URL に SPA の `index.html` が返り、それがキャッシュされうることを合わせて対処します
+  - CSP 違反の通知先（`report-to`）を作るか
+  - `deploy` は必ず `vite build` し直してから行う手順にすること（`test:e2e` が `.cloudflare/output/` を `--mode e2e` の出力で上書きするため）
 
 ### DB とマイグレーション
 
@@ -110,12 +155,18 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | --- | --- |
 | `src/worker/` | Worker（API、ログイン）と Durable Object |
 | `src/client/` | React の画面 |
+| `src/client/routes/` | 画面の経路の定義 |
+| `src/client/screens/` | 画面（S-01〜S-10） |
+| `src/client/components/` | 画面で共通の部品 |
+| `src/client/lib/` | 画面の hook などの共通処理 |
+| `public/` | そのまま配信する静的ファイル（`_headers`） |
 | `src/worker/db/` | D1 のスキーマ |
 | `src/worker/pot/` | 鍋の Durable Object のスキーマとマイグレーション |
 | `migrations/` | D1 のマイグレーション |
 | `scripts/` | 開発用の Node スクリプト（ローカル用の D1 の UUID と、ローカルへのマイグレーションの適用） |
 | `test/worker/`、`test/client/` | Vitest のセットアップ |
-| `e2e/` | Playwright の E2E テスト |
+| `e2e/` | Playwright の E2E テスト（開発サーバー） |
+| `e2e-preview/` | build した画面を preview で確かめる E2E テスト |
 
 Worker と画面で共有する型が必要になったら `src/shared/` を作ります。
 
@@ -133,7 +184,9 @@ Worker と画面で共有する型が必要になったら `src/shared/` を作�
 | `pnpm run format` | Biome で書式を直す |
 | `pnpm run test` | Vitest（Worker と画面）を実行する |
 | `pnpm run test:watch` | Vitest を監視モードで実行する |
-| `pnpm run test:e2e` | Playwright の E2E を実行する。開発サーバーはポート 5174 で自動起動する。E2E 専用の DB（`.cloudflare/state-e2e`）を毎回作り直してマイグレーションを当てる |
+| `pnpm run test:e2e` | 下の2つを続けて実行する。引数を渡すときは、下の2つを直接使う |
+| `pnpm run test:e2e:dev` | 開発サーバー（ポート 5174）で E2E を実行する。E2E 専用の DB（`.cloudflare/state-e2e`）を毎回作り直してマイグレーションを当てる |
+| `pnpm run test:e2e:preview` | `--mode e2e` で build し、preview（ポート 4174）で E2E を実行する（`playwright.preview.config.ts`） |
 | `pnpm run db:generate` | スキーマから D1 と鍋のマイグレーションを生成する |
 | `pnpm run db:migrate:local` | 開発用のローカル D1 にマイグレーションを当てる |
 
@@ -148,6 +201,7 @@ Worker と画面で共有する型が必要になったら `src/shared/` を作�
 | Worker・Durable Object・D1 | Vitest + `@cloudflare/vitest-plugin` | `src/worker/**/*.test.ts` | API、鍋の進行、WebSocket のメッセージ、D1 への読み書き。本番と同じ workerd の中で動く |
 | 画面 | Vitest + React Testing Library（jsdom） | `src/client/**/*.test.{ts,tsx}` | コンポーネントの表示と操作 |
 | E2E | Playwright（Chromium） | `e2e/*.spec.ts` | 複数の参加者で鍋を遊ぶ流れ。今はローカルだけで実行する |
+| E2E（preview） | Playwright（Chromium） | `e2e-preview/*.spec.ts` | build しないと確かめられないこと（`_headers`、CSP） |
 
 - テストはテスト対象のファイルの隣に置きます。特定のファイルではなく紐付けや設定を確かめるテストは、確かめる対象を名前にします（例: `d1-binding.test.ts`）
 - `vitest.config.ts` の `include` に当たらないテストは、黙って実行されません。`src/shared/` などの新しい場所にテストを置くときは、どのプロジェクトで実行するかを決めて `include` に足し、テストの件数が増えたことを確かめます

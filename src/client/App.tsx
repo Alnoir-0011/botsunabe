@@ -1,7 +1,14 @@
-export function App() {
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { RouterProvider } from "@tanstack/react-router";
+import { useState } from "react";
+import type { createAppRouter } from "./router.ts";
+
+export function App({ router }: { router: ReturnType<typeof createAppRouter> }) {
+  const [queryClient] = useState(() => new QueryClient());
+
   return (
-    <main>
-      <h1>没鍋</h1>
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   );
 }

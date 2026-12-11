@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
+import { signIn } from "@test/worker/sign-in.ts";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
-import { signIn } from "../../../test/worker/sign-in.ts";
-import { requireUser } from "./require-user.ts";
+import { requireUser } from "@/worker/auth/require-user.ts";
 
 const app = new Hono().use(requireUser).get("/", (c) => c.json({ userId: c.get("userId") }));
 

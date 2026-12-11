@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useReducedMotion } from "./useReducedMotion.ts";
+import { useReducedMotion } from "@/client/lib/useReducedMotion.ts";
 
 function stubMotionSetting(initial: boolean) {
   const listeners = new Set<() => void>();

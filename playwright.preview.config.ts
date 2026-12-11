@@ -4,7 +4,7 @@ const port = 4174;
 const baseURL = `http://localhost:${port}`;
 
 export default defineConfig({
-  testDir: "./e2e-preview",
+  testDir: "./test/e2e-preview",
   use: { baseURL },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {

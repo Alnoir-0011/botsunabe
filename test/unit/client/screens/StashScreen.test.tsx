@@ -1,6 +1,4 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
 import {
   authClient,
   failSessionCheck,
@@ -8,9 +6,11 @@ import {
   keepSessionPending,
   logInAs,
   refetchSession,
-} from "../../../test/client/authClient.ts";
-import { App } from "../App.tsx";
-import { createAppRouter } from "../router.ts";
+} from "@test/client/authClient.ts";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { App } from "@/client/App.tsx";
+import { createAppRouter } from "@/client/router.ts";
 
 async function renderAt(path: string) {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));

@@ -1,8 +1,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
+import { network, unhandledRequests } from "@test/worker/network.ts";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
-import { network, unhandledRequests } from "../../test/worker/network.ts";
 
 const openAiUrl = "https://api.openai.com/v1/responses";
 

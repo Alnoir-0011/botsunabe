@@ -2,7 +2,7 @@ import { DrizzleQueryError } from "drizzle-orm/errors";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { handleError } from "./error-handler.ts";
+import { handleError } from "@/worker/error-handler.ts";
 
 function appThrowing(error: Error) {
   const app = new Hono();

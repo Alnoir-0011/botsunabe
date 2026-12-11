@@ -1,6 +1,6 @@
 import { exports } from "cloudflare:workers";
+import { network } from "@test/worker/network.ts";
 import { HttpResponse, http } from "msw";
-import { network } from "./network.ts";
 
 export const origin = "http://example.com";
 

@@ -7,9 +7,16 @@ export default defineConfig(async () => {
   const migrations = await readD1Migrations(path.join(import.meta.dirname, "migrations"));
 
   return {
+    resolve: {
+      alias: {
+        "@test": path.join(import.meta.dirname, "test/support"),
+        "@": path.join(import.meta.dirname, "src"),
+      },
+    },
     test: {
       projects: [
         {
+          extends: true,
           plugins: [
             cloudflareTest({
               config: true,
@@ -31,17 +38,21 @@ export default defineConfig(async () => {
           ],
           test: {
             name: "worker",
-            include: ["src/worker/**/*.test.ts"],
-            setupFiles: ["./test/worker/apply-migrations.ts", "./test/worker/mock-network.ts"],
+            include: ["test/unit/worker/**/*.test.ts"],
+            setupFiles: [
+              "./test/support/worker/apply-migrations.ts",
+              "./test/support/worker/mock-network.ts",
+            ],
           },
         },
         {
+          extends: true,
           plugins: [react()],
           test: {
             name: "client",
-            include: ["src/client/**/*.test.{ts,tsx}"],
+            include: ["test/unit/client/**/*.test.{ts,tsx}"],
             environment: "jsdom",
-            setupFiles: ["./test/client/setup.ts"],
+            setupFiles: ["./test/support/client/setup.ts"],
           },
         },
       ],

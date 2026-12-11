@@ -1,5 +1,4 @@
 import { env, exports } from "cloudflare:workers";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   callback,
   getSession,
@@ -8,8 +7,9 @@ import {
   postJson,
   signIn,
   startSignIn,
-} from "../../../test/worker/sign-in.ts";
-import { auth } from "./auth.ts";
+} from "@test/worker/sign-in.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { auth } from "@/worker/auth/auth.ts";
 
 const day = 24 * 60 * 60 * 1000;
 

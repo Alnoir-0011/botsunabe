@@ -1,12 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { authClient, finishSessionCheckLoggedOut, logInAs } from "@test/client/authClient.ts";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  authClient,
-  finishSessionCheckLoggedOut,
-  logInAs,
-} from "../../../test/client/authClient.ts";
-import { AppLayout } from "./AppLayout.tsx";
+import { AppLayout } from "@/client/components/AppLayout.tsx";
 
 function renderLayout() {
   const queryClient = new QueryClient();

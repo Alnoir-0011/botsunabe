@@ -1,17 +1,41 @@
 # ER図
 
-> Claude Docs「没ネタ闇鍋アプリ 要件定義書」の「ER図」タブを Mermaid で書き起こしたものです（2026-12-10 時点）。正本は [Claude Docs](https://claude.ai/artifact/DfDsgeJXaMtDqB1i9zA9JF) です。
+> Claude Docs「没ネタ闇鍋アプリ 要件定義書」の「ER図」タブを Mermaid で書き起こしたものです（2026-12-11 時点）。正本は [Claude Docs](https://claude.ai/artifact/DfDsgeJXaMtDqB1i9zA9JF) です。
 
 鍋の中のデータは鍋ごとに閉じ、閉じるときに記録だけがD1に残ります。
 
 ```mermaid
 erDiagram
+  %% D1：ログインのデータ
+  account["アカウント（D1）"] {
+    id id
+    id user_id FK "ユーザーID → ユーザー"
+    string provider "ログイン方式"
+    string provider_account_id "外部アカウントID"
+    string oauth_tokens "OAuthのトークン（空を許す）"
+  }
+  session["セッション（D1）"] {
+    id id
+    id user_id FK "ユーザーID → ユーザー"
+    string token "セッショントークン"
+    datetime expires_at "有効期限"
+    string ip_address "IPアドレス（空を許す）"
+    string user_agent "User-Agent（空を許す）"
+  }
+  verification["認証の一時データ（D1）"] {
+    id id
+    string identifier "識別子"
+    string value "値"
+    datetime expires_at "有効期限"
+  }
+
   %% D1：アカウントに残るデータ
   user["ユーザー（D1）"] {
     id id
     string display_name "表示名"
-    string provider "ログイン方式"
-    string provider_account_id "外部アカウントID"
+    string email "メールアドレス"
+    bool email_verified "メールの確認状況"
+    string image_url "アイコン画像のURL（空を許す）"
   }
   card["札（D1）"] {
     id id
@@ -95,6 +119,8 @@ erDiagram
     string reason "没になった理由"
   }
 
+  user ||--|{ account : "1 : 1..*"
+  user ||--o{ session : "1 : 0..*"
   user ||..o{ member : "1 : 0..*"
   member }|--|| pot : "2〜4 : 1"
   user ||--o{ card : "1 : 0..*"

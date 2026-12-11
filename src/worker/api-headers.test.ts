@@ -13,7 +13,10 @@ describe("API のレスポンスのヘッダー", () => {
   ])(
     "%s %s（%i）にキャッシュと MIME 推定を禁じるヘッダーを付ける",
     async (method, path, status) => {
-      const response = await exports.default.fetch(`http://example.com${path}`, { method });
+      const response = await exports.default.fetch(`http://example.com${path}`, {
+        method,
+        headers: { Origin: "http://example.com" },
+      });
 
       expect(response.status).toBe(status);
       expect(Object.fromEntries(response.headers)).toMatchObject(expected);

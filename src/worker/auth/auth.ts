@@ -70,7 +70,7 @@ export const auth = betterAuth({
       disableIdTokenSignIn: true,
     },
   },
-  session: { expiresIn: 30 * day },
+  session: { expiresIn: 7 * day },
   // トークンは保存しないが指定を残すのは、フックを通らない書き込みがあっても平文にしないため
   account: { encryptOAuthTokens: true },
   databaseHooks: {

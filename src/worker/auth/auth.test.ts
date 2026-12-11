@@ -209,7 +209,7 @@ describe("外部のサイトからの操作", () => {
 });
 
 describe("ログインの有効期限", () => {
-  it("Cookie は JavaScript から読めず、30日間有効", async () => {
+  it("Cookie は JavaScript から読めず、7日間有効", async () => {
     const { response } = await signIn("github");
 
     const sessionCookie = response.headers
@@ -217,19 +217,19 @@ describe("ログインの有効期限", () => {
       .find((cookie) => cookie.includes("session_token="));
     expect(sessionCookie).toContain("HttpOnly");
     expect(sessionCookie).toContain("SameSite=Lax");
-    expect(sessionCookie).toContain(`Max-Age=${30 * 24 * 60 * 60}`);
-    expect(await sessionExpiresIn()).toBeCloseTo(30, 1);
+    expect(sessionCookie).toContain(`Max-Age=${7 * 24 * 60 * 60}`);
+    expect(await sessionExpiresIn()).toBeCloseTo(7, 1);
   });
 
-  it("前の更新から1日以上たって使うと、30日後まで延びる", async () => {
+  it("前の更新から1日以上たって使うと、7日後まで延びる", async () => {
     const { cookie } = await signIn("github");
     await env.DB.prepare("UPDATE session SET expires_at = ?")
-      .bind(Date.now() + 28 * day)
+      .bind(Date.now() + 5 * day)
       .run();
 
     await getSession(cookie);
 
-    expect(await sessionExpiresIn()).toBeCloseTo(30, 1);
+    expect(await sessionExpiresIn()).toBeCloseTo(7, 1);
   });
 });
 

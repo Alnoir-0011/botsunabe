@@ -8,7 +8,7 @@
 
 | ファイル | 内容 |
 | --- | --- |
-| [docs/requirements.md](docs/requirements.md) | 要件定義書の全文（ルール、機能 F-01〜F-18、AI 生成の仕様、画面、データモデル、非機能要件、技術構成） |
+| [docs/requirements.md](docs/requirements.md) | 要件定義書の全文（ルール、機能 F-01〜F-19、AI 生成の仕様、画面、データモデル、非機能要件、技術構成） |
 | [docs/screen-flow.md](docs/screen-flow.md) | 画面遷移図（S-01〜S-10） |
 | [docs/er-diagram.md](docs/er-diagram.md) | ER 図（15種類のデータと保存先） |
 

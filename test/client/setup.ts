@@ -1,6 +1,10 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
+import { resetAuthClient } from "./authClient.ts";
+
+// 実物を使わないのは、ログイン状態をモジュールに持ち続け、テストが互いに影響するため
+vi.mock("../../src/client/lib/authClient.ts", () => import("./authClient.ts"));
 
 // jsdom の未実装のまま残さないのは、ルーターが画面を移るたびに呼び、テストの出力が警告で埋まるため
 window.scrollTo = () => {};
@@ -15,4 +19,5 @@ window.matchMedia = (query) =>
 
 afterEach(() => {
   cleanup();
+  resetAuthClient();
 });

@@ -1,6 +1,8 @@
 import { Hono } from "hono";
+import { csrf } from "hono/csrf";
 import { methodNotAllowed } from "hono/method-not-allowed";
 import { apiHeaders } from "./api-headers.ts";
+import { auth } from "./auth/auth.ts";
 import { handleError } from "./error-handler.ts";
 
 export const app = new Hono<{ Bindings: Env }>().basePath("/api");
@@ -13,7 +15,9 @@ app.use(
       c.json({ error: "Method Not Allowed" }, 405, { Allow: methods.join(", ") }),
   }),
 );
+app.use(csrf());
 app.notFound((c) => c.json({ error: "Not Found" }, 404));
 app.onError(handleError);
 
 app.get("/health", (c) => c.json({ ok: true }));
+app.on(["GET", "POST"], "/auth/*", (c) => auth.handler(c.req.raw));

@@ -14,6 +14,7 @@ describe("GET 以外の /api/health", () => {
   it("405 と受け付けるメソッドを返す", async () => {
     const response = await exports.default.fetch("http://example.com/api/health", {
       method: "POST",
+      headers: { Origin: "http://example.com" },
     });
 
     expect(response.status).toBe(405);
@@ -38,5 +39,20 @@ describe("未定義の API", () => {
 
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "Not Found" });
+  });
+});
+
+describe("別のオリジンからのフォーム送信", () => {
+  it("403 で拒否する", async () => {
+    const response = await exports.default.fetch("http://example.com/api/health", {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.example",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "Forbidden" });
   });
 });

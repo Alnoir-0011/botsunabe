@@ -12,6 +12,10 @@ export function toLogEntry(error: Error): Record<string, string> {
 }
 
 export const handleError: ErrorHandler = (error, c) => {
+  // getResponse() を返さないのは、csrf() の応答の本文がテキストで、ほかのエラーと形がそろわないため
+  if (error instanceof HTTPException && error.status === 403) {
+    return c.json({ error: "Forbidden" }, 403);
+  }
   if (error instanceof HTTPException) {
     return error.getResponse();
   }

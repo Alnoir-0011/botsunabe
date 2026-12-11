@@ -10,7 +10,7 @@
 | --- | --- |
 | [docs/requirements.md](docs/requirements.md) | 要件定義書の全文（ルール、機能 F-01〜F-18、AI 生成の仕様、画面、データモデル、非機能要件、技術構成） |
 | [docs/screen-flow.md](docs/screen-flow.md) | 画面遷移図（S-01〜S-10） |
-| [docs/er-diagram.md](docs/er-diagram.md) | ER 図（12種類のデータと保存先） |
+| [docs/er-diagram.md](docs/er-diagram.md) | ER 図（15種類のデータと保存先） |
 
 `docs/` は Claude Docs の要件定義書の写しです。食い違ったら Claude Docs が正です。
 
@@ -49,7 +49,8 @@
 | 永続データ | D1（SQLite）。ユーザー、手札置き場の札、鍋の記録 |
 | API のルーティング | Hono（`src/worker/app.ts`） |
 | DB へのアクセス | Drizzle ORM。D1 と鍋の Durable Object の SQLite の両方で使う |
-| ログイン | GitHub・Google の OAuth を Workers 上で自前実装（外部の認証サービスは使わない） |
+| ログイン | better-auth で GitHub・Google の OAuth を Workers 上に実装（外部の認証サービスは使わない） |
+| 入力の検証 | Zod（まだ入れていない。API で入力を最初に受け取るときに足す） |
 | AI | OpenAI API の小型モデルを、鍋の Durable Object から呼ぶ |
 
 - Rails・Ruby、Next.js、Vercel、Supabase は使いません。常駐サーバーも持ちません
@@ -72,7 +73,37 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。静的アセットの `public/_headers` で付けます
 - `/api/` のレスポンスには、`src/worker/api-headers.ts` が `Cache-Control: no-store` と `X-Content-Type-Options: nosniff` を付けます（`_headers` は Worker のレスポンスにかからないため）
 - API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）。Hono は GET の経路に HEAD でも応答し、`Allow` にも HEAD を含めます
-- API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`404`、`405`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
+- API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`401`、`403`、`404`、`405`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
+
+### ログイン
+
+ログインは better-auth です。設定は `src/worker/auth/auth.ts` にあります。公式の使い方に沿い、better-auth にない動きは独自に実装しません。要件のために必要になったら、先に相談します。
+
+- `/api/auth/*` は `auth.handler` にそのまま渡します。使わない経路は `disabledPaths` で閉じています。閉じる経路を列挙する方式なので、better-auth を上げるときは、経路が増えていないかを確かめます。パスにトークンを含む `/reset-password/:token` は閉じられません（パスワード認証は無効です）
+- ログインが必要な API には、`src/worker/auth/require-user.ts` の `requireUser` を付け、ユーザーの ID を `c.get("userId")` で受け取ります。ここではセッションを延長しません
+- セッションは D1 に置きます。期限は7日で、画面が `get-session` を呼ぶと延びます。使い続けられるセッションは期限が切れません。ほかの端末のログインを切る機能は作りません（#28）。セッショントークンは D1 にそのまま保存されます（Cookie は署名付き）
+- ユーザーの統合は better-auth の既定のままです。後からログインする方式と登録済みのユーザーの両方でメールアドレスが確認済みで一致すれば、同じユーザーになります。確認済みのメールが再利用された場合（退職した会社のアドレスなど）に、別の人が同じユーザーに入れるリスクは受け入れています
+- メールアドレスが未確認のログインでは、ユーザーを作りません（`databaseHooks.user.create.before`）。画面には、ほかの失敗と同じ「ログインできませんでした」が出ます
+- GitHub と Google の API は呼ばないので、アクセストークン、更新用のトークン、ID トークンは保存しません（`databaseHooks.account` で `null` にします）。`encryptOAuthTokens` は、フックを通らない書き込みに備えて残しています
+- ログインはリダイレクト方式だけです。Google の ID トークンを直接送る方式（`disableIdTokenSignIn`）と、ログインの開始で `scopes` を指定する要求は拒否します
+- IP アドレスは `cf-connecting-ip` から取ります
+- **レート制限は、今は本番で効きません。** better-auth の既定は `NODE_ENV` が `production` のときだけ有効で、Worker では `NODE_ENV` を設定していないためです。方式は本番の準備（#20）で決めます
+- CSRF 対策は2つです。`/api/auth/*` は better-auth のオリジン検査、API 全体は Hono の `csrf()` です。`csrf()` は `Content-Type` のないリクエストもフォーム送信とみなすので、テストから `POST` を送るときは `Origin` ヘッダーを付けます
+- better-auth はテストの環境ではオリジン検査を省くため、`disableOriginCheck: false` を指定しています
+- ログには、better-auth のメッセージのコロンより前と、引数のうちエラーの名前とクエリ（`toLogEntry`）だけを出します。コロンの後には送られた URL などが入るためです。`onAPIError` は `throw: true` で、想定外のエラーは Hono の `handleError` が処理します（better-auth に処理させると、クエリのパラメーターがログに出ます）
+- `/api/auth/*` の想定内のエラーは、better-auth の形式で返ります
+- `src/worker/db/auth-schema.ts` は better-auth の CLI が生成します。手で書き換えません。生成し直すときは、次を順に実行します（`auth@` の版は better-auth に合わせます）
+
+```sh
+BETTER_AUTH_TELEMETRY=0 pnpm dlx auth@1.7.30 generate --config src/worker/auth/auth.ts --adapter drizzle --dialect sqlite --output src/worker/db/auth-schema.ts --yes
+pnpm run format
+pnpm run db:generate
+```
+
+- 本番の準備（#20）では、次を行います
+  - GitHub と Google の OAuth アプリを本番用に登録し、`BETTER_AUTH_URL` を本番のオリジンにする（`https` でないと Cookie に `Secure` が付きません）
+  - ログインのレート制限の方式を決める（Cloudflare 側で制限するか、better-auth の `rateLimit` を D1 に保存して有効にするか）。better-auth の既定は、ログインの開始が IP ごとに10秒で3回なので、同じ Wi-Fi の4人が同時にログインできる値にする
+  - 利用規約に、ログインで保存する情報（メールアドレス、アイコン画像の URL、IP アドレス、User-Agent）を書く
 
 ### 画面
 
@@ -80,9 +111,10 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 | --- | --- |
 | ルーター | TanStack Router（ファイルベース。`src/client/routes/`） |
 | API の結果 | TanStack Query（`QueryClientProvider` は `src/client/App.tsx`） |
+| ログイン状態 | better-auth の `authClient.useSession`（`src/client/lib/authClient.ts`）。TanStack Query には入れない |
 | 鍋の状態 | サーバーがその人向けの全体を毎回送り、鍋の部屋の Context でそのまま置き換える。差分は送らない |
 | スタイル | Tailwind CSS v4。色とフォントは `src/client/styles.css` の `@theme`（色は仮） |
-| フォント | Fontsource の Dela Gothic One（`font-display`）と Zen Kaku Gothic New（本文）を自前で配信する。外部から読み込まない |
+| フォント | Fontsource の Dela Gothic One（`font-display`）と Zen Kaku Gothic New（本文）を自前で配信する。ログインのボタンだけは Google Sans（`font-login`）。外部から読み込まない |
 
 | 画面 | 経路 |
 | --- | --- |
@@ -98,11 +130,15 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - `src/client/routeTree.gen.ts` は自動生成で、Git に入れます。手で書き換えません。経路を足したり消したりしたら、`pnpm run dev` か `pnpm run build` で生成し直してから `typecheck` します
 - S-08 を鍋の部屋の子の経路にしているのは、鍋が閉じる前に登録する必要があるためです。鍋との接続は、親の経路 `pots.$potId.tsx` で持ちます
 - `PotRoom` は今、経路から `waiting` を固定で受け取ります。サーバーの鍋の状態との対応付けは、鍋の状態を実装するときに決めます
-- `/api/` の下への移動（OAuth の開始など）は、ルーターの `Link` ではなく `<a href>` を使います
+- `/api/` の下への移動は、ルーターの `Link` ではなく `<a href>` を使います。ログインはリンクではなく `authClient.signIn.social`（`POST`）で始めます。ボタンは `LoginButtons` で、戻り先は `returnTo` に渡します
 - 経路に ID を足したら、`beforeLoad` で `src/client/lib/rejectUnsafeId.ts` を呼びます。ルーターは `%2F` を `/` に戻して渡すため、そのまま API の URL に埋め込むと別の経路を呼べます。URL を組み立てるときは `encodeURIComponent` も通します
 - 招待トークンは URL に残ります。参加の画面を作るときは、参加できたら `replace` で鍋の部屋へ移り、履歴に `/join/...` を残しません
+- ログインの戻り先（`returnTo`）は、認可の開始時に D1 の `verification` に平文で保存されます。参加の画面で `/join/<招待トークン>` を渡すときは、招待トークンが D1 に残る点を踏まえて決めます
+- ログインのボタンは、[Google のブランドガイドライン](https://developers.google.com/identity/branding-guidelines)の Light テーマに合わせています。「G」ロゴ（`public/google-g.png`）は公式素材から切り出したもので、色や形を変えません。ログイン中も表示します。GitHub のボタンは同じ見た目にして、[GitHub の公式素材](https://brand.github.com/foundations/logo)の黒いマーク（`public/github-mark.svg`）を、色も形も変えずに付けます（改変しないため、このファイルは Biome の対象から外しています）
+- 検索パラメーターは、経路の `validateSearch` で型を決め、画面では `getRouteApi` で読みます。ログイン失敗の `?error=` は、読んだら URL から消します
 - 画面の描画に失敗すると「エラーが起きました」が出ます（`router.ts` の `defaultErrorComponent`）
-- ログインとログアウトを作るときは、`QueryClient` のキャッシュを消します（前のユーザーの札が表示されないように）
+- ログアウトでは `QueryClient` のキャッシュを消します（`UserMenu`。前のユーザーの札が表示されないように）。別のタブでのログインや期限切れでユーザーが変わった場合は、`useResetCacheOnUserChange`（`AppLayout`）が取り直します
+- ログイン状態を一度も確認できないまま取得に失敗した場合は、未ログインとして扱わず、再試行を出します（`StashScreen`）
 - 演出は、OS で動きを減らす設定の人には省略します。CSS は Tailwind の `motion-safe:` / `motion-reduce:`、JavaScript で動かすものは `src/client/lib/useReducedMotion.ts` を使います
 
 #### セキュリティヘッダー
@@ -111,7 +147,7 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - CSP は `default-src 'self'` を起点にしています。外部の読み込み先やインラインのスクリプト・スタイルが必要になったら、先に理由を添えて確認します
 - アセットは小さくても `data:` で埋め込みません（`vite.config.ts` の `assetsInlineLimit: 0`）
 - `Referrer-Policy` は `same-origin` です。`no-referrer` にすると、同じオリジンへのフォーム送信でも `Origin` が `null` になります
-- `form-action 'self'` があるため、フォーム送信から GitHub などへリダイレクトする方式は、ブラウザに止められる可能性があります。ログインを作るときに確かめます。許可先を足すときは、`https:` ではなく相手のオリジンに限ります
+- `form-action 'self'` があるため、フォーム送信から GitHub などへリダイレクトする方式は、ブラウザに止められる可能性があります。今のログインは JavaScript で認可画面へ移動するので、止められません（preview で確認済み）。許可先を足すときは、`https:` ではなく相手のオリジンに限ります
 - 本番の準備をするときに決めること:
   - `Strict-Transport-Security` を足すか
   - `/assets/*` に長期のキャッシュ（`immutable`）を付けるか。今は毎回再検証します。付ける場合は、存在しない `/assets/` の URL に SPA の `index.html` が返り、それがキャッシュされうることを合わせて対処します
@@ -133,12 +169,15 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 
 ### ローカルのシークレット
 
-- ローカルのシークレットは `.dev.vars` か `.env` に置きます。どちらも Vite プラグインが Worker の変数として読み、`.gitignore` で Git から外しています。共有したい項目名は `.dev.vars.example` か `.env.example` に書きます
+- ローカルのシークレットは `.env` に置きます。Vite プラグインが Worker の変数として読み、`.gitignore` で Git から外しています。共有したい項目名は `.env.example` に書きます
+- 開発では `.dev.vars` を作りません。`.dev.vars` があると、`.env` が読まれなくなります
+- 開発サーバーでは、シェルに同じ名前の環境変数があると、`.env` より優先されます
 - 名前を `VITE_` で始めません。`VITE_` で始まる変数は Vite が画面のバンドルに埋め込み、ブラウザに出ます
 - シークレットは `cloudflare.config.ts` の `env` に `bindings.secret()` で宣言します
 - テストと E2E には、本物のシークレットを入れません。シークレットを足すときは、次の2か所に偽の値も足します
   - Vitest: `vitest.config.ts` の `miniflare.bindings`。`.dev.vars`・`.env`・シェルの環境変数のどれよりも優先されます
-  - E2E: `.dev.vars.e2e`（Git に入れる。偽の値だけを書く）。E2E（mode `e2e`）では `.dev.vars` とシェルの環境変数より優先されます。外部 API の接続先も、このファイルでスタブに向けます
+  - E2E: `.dev.vars.e2e`（Git に入れる。偽の値だけを書く）。E2E（mode `e2e`）ではこのファイルだけが読まれ、`.env` とシェルの環境変数は混ざりません。`.env.e2e` にしないのは、`.env` の値も合わせて読まれ、シェルの環境変数がファイルより優先されるためです。外部 API の接続先も、このファイルでスタブに向けます。GitHub と Google の接続先は better-auth に固定されていて差し替えられないため、E2E は認可画面への移動と、コールバックの失敗までを確かめます
+- ログインを手元で試すには、`.env.example` を `.env` にコピーして埋めます。`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作ります。OAuth アプリのコールバック URL は `http://localhost:5173/api/auth/callback/github` と `http://localhost:5173/api/auth/callback/google` です
 
 ### 依存パッケージ
 
@@ -160,6 +199,7 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | `src/client/components/` | 画面で共通の部品 |
 | `src/client/lib/` | 画面の hook などの共通処理 |
 | `public/` | そのまま配信する静的ファイル（`_headers`） |
+| `src/worker/auth/` | ログインの設定と、ログインを必須にするミドルウェア |
 | `src/worker/db/` | D1 のスキーマ |
 | `src/worker/pot/` | 鍋の Durable Object のスキーマとマイグレーション |
 | `migrations/` | D1 のマイグレーション |
@@ -210,6 +250,8 @@ Worker と画面で共有する型が必要になったら `src/shared/` を作�
 - Worker のテストから外部への通信（OpenAI など）は、MSW（`@msw/cloudflare`）で差し替えます。`test/worker/network.ts` の `network.use()` でハンドラーを登録します。鍋の Durable Object の中から呼んだ通信も差し替えられます（`src/worker/outbound-mock.test.ts` で確かめています）
 - 差し替えていない外部への通信は、本物の外部へ届かずに `500` で終わり、そのテストは失敗します（`test/worker/network.ts` の `onUnhandledFrame` と `test/worker/mock-network.ts`）。テストの終了後に起きた通信も止めます。本物の OpenAI をテストから呼ばないためです
 - OpenAI に送ったリクエストの本文は、MSW のハンドラーで取り出して検証できます。札の主の名前を送っていないこと、札の文を `<cards>` タグで囲んでいることは、この方法で確かめます
+- Worker のテストでログインした状態を作るときは、`test/worker/sign-in.ts` を使います（GitHub と Google の応答は MSW で差し替えます）
+- 画面のテストでは、`authClient` を `test/client/authClient.ts` の偽物に差し替えています（`test/client/setup.ts`）。ログイン中の表示は `logInAs()` で作ります
 - Markdown は Biome の対象外です（`docs/` は Claude Docs の写しのため）
 
 ## 秘匿性のルール（必須）

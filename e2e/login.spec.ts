@@ -1,0 +1,58 @@
+import { expect, type Page, test } from "@playwright/test";
+
+const providers = [
+  {
+    name: "GitHub",
+    id: "github",
+    authorizeUrl: "https://github.com/login/oauth/authorize",
+  },
+  {
+    name: "Google",
+    id: "google",
+    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+  },
+];
+
+// 本物の認可画面は開かない。移動先の URL だけを受け取る
+async function openAuthorizePage(page: Page, name: string, authorizeUrl: string) {
+  await page.route(`${authorizeUrl}**`, (route) => route.fulfill({ body: "認可画面の代わり" }));
+  await page.goto("/");
+  await page.getByRole("button", { name: `${name} でログイン` }).click();
+  await page.waitForURL(`${authorizeUrl}**`);
+  return new URL(page.url());
+}
+
+for (const { name, id, authorizeUrl } of providers) {
+  test(`「${name} でログイン」を押すと、認可画面へ移動する`, async ({ page, baseURL }) => {
+    const url = await openAuthorizePage(page, name, authorizeUrl);
+
+    expect(url.searchParams.get("client_id")).toBe(`e2e-${id}-client-id`);
+    expect(url.searchParams.get("redirect_uri")).toBe(`${baseURL}/api/auth/callback/${id}`);
+  });
+
+  test(`${name} の認可画面でキャンセルすると、手札置き場に失敗が表示される`, async ({
+    page,
+    baseURL,
+  }) => {
+    const url = await openAuthorizePage(page, name, authorizeUrl);
+    const state = url.searchParams.get("state") ?? "";
+
+    const callback = page.waitForResponse((response) =>
+      response.url().includes(`/api/auth/callback/${id}`),
+    );
+    await page.goto(`/api/auth/callback/${id}?error=access_denied&state=${state}`);
+
+    // state の Cookie が届かなければ、access_denied ではなく state_mismatch になる
+    expect((await callback).headers().location).toContain("error=access_denied");
+    await expect(page).toHaveURL(`${baseURL}/`);
+    await expect(page.getByRole("alert")).toContainText("ログインできませんでした");
+    await expect(page.getByRole("button", { name: `${name} でログイン` })).toBeVisible();
+  });
+}
+
+test("身に覚えのないコールバックを開いても、ログインされない", async ({ page }) => {
+  await page.goto("/api/auth/callback/github?code=forged&state=forged");
+
+  await expect(page.getByRole("alert")).toContainText("ログインできませんでした");
+  await expect(page.getByRole("button", { name: "ログアウト" })).toHaveCount(0);
+});

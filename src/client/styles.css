@@ -3,6 +3,7 @@
 @theme {
   --font-sans: "Zen Kaku Gothic New", sans-serif;
   --font-display: "Dela Gothic One", sans-serif;
+  --font-login: "Google Sans", "Zen Kaku Gothic New", sans-serif;
   --color-surface: #fdf8f0;
   --color-ink: #2b2320;
 }

@@ -19,6 +19,12 @@ export default defineConfig(async () => {
                   // .dev.vars・.env・シェルの値に任せないのは、開発用に置いた本物のキーがテストに入るため。
                   // bindings はそのどれよりも優先される
                   OPENAI_API_KEY: "test-dummy",
+                  BETTER_AUTH_SECRET: "test-dummy-secret-for-vitest-0123456789",
+                  BETTER_AUTH_URL: "http://example.com",
+                  GITHUB_CLIENT_ID: "test-github-client-id",
+                  GITHUB_CLIENT_SECRET: "test-dummy",
+                  GOOGLE_CLIENT_ID: "test-google-client-id",
+                  GOOGLE_CLIENT_SECRET: "test-dummy",
                 },
               },
             }),

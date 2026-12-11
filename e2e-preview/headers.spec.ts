@@ -30,7 +30,7 @@ test("画面の JavaScript にもセキュリティヘッダーが付く", async
   expect(response.headers()).toMatchObject(securityHeaders);
 });
 
-test("すべてのフォントを、CSP に違反せず読み込める", async ({ page }) => {
+test("すべてのフォントとロゴを、CSP に違反せず読み込める", async ({ page }) => {
   await page.addInitScript(`
     window.violations = [];
     document.addEventListener("securitypolicyviolation", (event) => {
@@ -46,11 +46,14 @@ test("すべてのフォントを、CSP に違反せず読み込める", async (
         face.family.replaceAll('"', "") + " " + face.weight + " " + face.status))])
   `);
 
+  await expect(page.locator('img[src="/github-mark.svg"]')).toHaveJSProperty("naturalWidth", 98);
+  await expect(page.locator('img[src="/google-g.png"]')).toHaveJSProperty("naturalWidth", 80);
   expect(await page.evaluate("window.violations")).toEqual([]);
   expect(families).toEqual([
     "Dela Gothic One 400 loaded",
     "Zen Kaku Gothic New 400 loaded",
     "Zen Kaku Gothic New 700 loaded",
+    "Google Sans 500 loaded",
   ]);
 });
 

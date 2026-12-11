@@ -14,6 +14,12 @@ export default defineConfig({
     env: {
       // 名前だけで紐付けないのは、cf d1 migrations apply --local がローカルでも UUID を必須にするため
       DB: bindings.d1({ name: "botsunabe", id: LOCAL_D1_ID }),
+      BETTER_AUTH_SECRET: bindings.secret(),
+      BETTER_AUTH_URL: bindings.secret(),
+      GITHUB_CLIENT_ID: bindings.secret(),
+      GITHUB_CLIENT_SECRET: bindings.secret(),
+      GOOGLE_CLIENT_ID: bindings.secret(),
+      GOOGLE_CLIENT_SECRET: bindings.secret(),
     },
     exports: {
       Pot: exports.durableObject({ storage: "sqlite" }),

@@ -53,5 +53,6 @@ describe("別のオリジンからのフォーム送信", () => {
     });
 
     expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "Forbidden" });
   });
 });

@@ -9,6 +9,7 @@ import {
   signIn,
   startSignIn,
 } from "../../../test/worker/sign-in.ts";
+import { auth } from "./auth.ts";
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -102,6 +103,32 @@ describe("同じメールのログイン", () => {
     expect(cookie).toBe("");
     expect(await count("account")).toBe(1);
   });
+
+  it("登録済みのメールが未確認なら、確認済みのログインでも入れない", async () => {
+    await signIn("github", { id: "100" });
+    await env.DB.prepare("UPDATE user SET email_verified = 0").run();
+
+    const { response, cookie } = await signIn("google", { id: "200" });
+
+    expect(response.headers.get("Location")).toContain("error=account_not_linked");
+    expect(cookie).toBe("");
+    expect(await count("account")).toBe(1);
+  });
+});
+
+describe("メールが未確認のログイン", () => {
+  it.each<Provider>(["github", "google"])(
+    "%s の初回は、ユーザーもセッションも作らない",
+    async (provider) => {
+      const { response, cookie } = await signIn(provider, { verified: false });
+
+      expect(response.headers.get("Location")).toContain("error=");
+      expect(cookie).toBe("");
+      expect(await count("user")).toBe(0);
+      expect(await count("account")).toBe(0);
+      expect(await count("session")).toBe(0);
+    },
+  );
 });
 
 describe("state を検証できないコールバック", () => {
@@ -133,6 +160,39 @@ describe("外部のサイトからの操作", () => {
       expect(response.status).toBe(403);
     },
   );
+
+  it("拒否した戻り先は、ログに出さない", async () => {
+    const logs = spyLogs();
+
+    await postJson("/api/auth/sign-in/social", {
+      provider: "github",
+      callbackURL: "https://secret-marker.example/",
+    });
+
+    expect(logged(logs)).toContain("Invalid callbackURL");
+    expect(logged(logs)).not.toContain("secret-marker");
+    vi.restoreAllMocks();
+  });
+
+  it("Google の ID トークンを直接送っても、ログインできない", async () => {
+    const response = await postJson("/api/auth/sign-in/social", {
+      provider: "google",
+      idToken: { token: "header.payload.signature" },
+    });
+
+    expect(response.status).toBe(404);
+    expect(await count("session")).toBe(0);
+  });
+
+  it("ログインの開始で、要求する権限を指定できない", async () => {
+    const response = await postJson("/api/auth/sign-in/social", {
+      provider: "github",
+      callbackURL: "/",
+      scopes: ["repo"],
+    });
+
+    expect(response.status).toBe(400);
+  });
 
   it("別のオリジンからのログアウトは拒否し、ログインは続く", async () => {
     const { cookie } = await signIn("github");
@@ -185,16 +245,36 @@ describe("ログアウト", () => {
   });
 });
 
-describe("保存する情報", () => {
-  it("OAuth のアクセストークンは暗号化して保存する", async () => {
-    await signIn("github");
+const storedTokens = () =>
+  env.DB.prepare(
+    "SELECT access_token, refresh_token, id_token, access_token_expires_at, refresh_token_expires_at FROM account",
+  ).first();
 
-    const row = await env.DB.prepare("SELECT access_token FROM account").first<{
-      access_token: string;
-    }>();
-    expect(row?.access_token).toBeTruthy();
-    expect(row?.access_token).not.toContain("github-access-token");
+const noTokens = {
+  access_token: null,
+  refresh_token: null,
+  id_token: null,
+  access_token_expires_at: null,
+  refresh_token_expires_at: null,
+};
+
+describe("保存する情報", () => {
+  it.each<Provider>(["github", "google"])("%s のトークンは保存しない", async (provider) => {
+    await signIn(provider);
+
+    expect(await storedTokens()).toEqual(noTokens);
   });
+
+  it.each<Provider>(["github", "google"])(
+    "%s の2回目のログインでも、トークンは保存しない",
+    async (provider) => {
+      await signIn(provider);
+
+      await signIn(provider);
+
+      expect(await storedTokens()).toEqual(noTokens);
+    },
+  );
 
   it("利用者の IP は、Cloudflare が付ける cf-connecting-ip から記録する", async () => {
     await signIn("github", {}, { "cf-connecting-ip": "203.0.113.5" });
@@ -204,34 +284,52 @@ describe("保存する情報", () => {
   });
 });
 
+const closedPaths: [string, string][] = [
+  ["GET", "/account-info"],
+  ["POST", "/change-email"],
+  ["POST", "/change-password"],
+  ["POST", "/delete-user"],
+  ["GET", "/delete-user/callback"],
+  ["GET", "/error"],
+  ["POST", "/get-access-token"],
+  ["POST", "/link-social"],
+  ["GET", "/list-accounts"],
+  ["GET", "/list-sessions"],
+  ["GET", "/ok"],
+  ["POST", "/refresh-token"],
+  ["POST", "/request-password-reset"],
+  ["POST", "/reset-password"],
+  ["POST", "/revoke-other-sessions"],
+  ["POST", "/revoke-session"],
+  ["POST", "/revoke-sessions"],
+  ["POST", "/send-verification-email"],
+  ["POST", "/sign-in/email"],
+  ["POST", "/sign-up/email"],
+  ["POST", "/unlink-account"],
+  ["POST", "/update-session"],
+  ["POST", "/update-user"],
+  ["GET", "/verify-email"],
+  ["POST", "/verify-password"],
+];
+
 describe("使わない認証の経路", () => {
-  it.each([
-    ["GET", "/account-info"],
-    ["POST", "/change-email"],
-    ["POST", "/change-password"],
-    ["POST", "/delete-user"],
-    ["GET", "/delete-user/callback"],
-    ["GET", "/error"],
-    ["POST", "/get-access-token"],
-    ["POST", "/link-social"],
-    ["GET", "/list-accounts"],
-    ["GET", "/list-sessions"],
-    ["GET", "/ok"],
-    ["POST", "/refresh-token"],
-    ["POST", "/request-password-reset"],
-    ["POST", "/reset-password"],
-    ["POST", "/revoke-other-sessions"],
-    ["POST", "/revoke-session"],
-    ["POST", "/revoke-sessions"],
-    ["POST", "/send-verification-email"],
-    ["POST", "/sign-in/email"],
-    ["POST", "/sign-up/email"],
-    ["POST", "/unlink-account"],
-    ["POST", "/update-session"],
-    ["POST", "/update-user"],
-    ["GET", "/verify-email"],
-    ["POST", "/verify-password"],
-  ])("%s /api/auth%s は 404", async (method, path) => {
+  it("閉じていないのは、使う経路と、閉じられない /reset-password/:token だけ", () => {
+    const closed = new Set(closedPaths.map(([, path]) => path));
+
+    const open = Object.values(auth.api)
+      .map((endpoint) => endpoint.path)
+      .filter((path) => path !== undefined && !closed.has(path));
+
+    expect(open.sort()).toEqual([
+      "/callback/:id",
+      "/get-session",
+      "/reset-password/:token",
+      "/sign-in/social",
+      "/sign-out",
+    ]);
+  });
+
+  it.each(closedPaths)("%s /api/auth%s は 404", async (method, path) => {
     const { cookie } = await signIn("github");
 
     const response = await exports.default.fetch(`${origin}/api/auth${path}`, {
@@ -289,7 +387,7 @@ describe("ログインの途中の DB の失敗", () => {
     await signIn("github", { email: "secret-marker@example.com" });
 
     expect(await count("user")).toBe(0);
-    expect(logged(logs)).not.toBe("");
+    expect(logged(logs)).toContain('insert into \\"user\\"');
     expect(logged(logs)).not.toContain("secret-marker");
   });
 });

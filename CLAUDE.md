@@ -82,12 +82,15 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - `/api/auth/*` は `auth.handler` にそのまま渡します。使わない経路は `disabledPaths` で閉じています。閉じる経路を列挙する方式なので、better-auth を上げるときは、経路が増えていないかを確かめます。パスにトークンを含む `/reset-password/:token` は閉じられません（パスワード認証は無効です）
 - ログインが必要な API には、`src/worker/auth/require-user.ts` の `requireUser` を付け、ユーザーの ID を `c.get("userId")` で受け取ります。ここではセッションを延長しません
 - セッションは D1 に置きます。期限は30日で、画面が `get-session` を呼ぶと延びます。セッショントークンは D1 にそのまま保存されます（Cookie は署名付き）
-- ユーザーの統合は better-auth の既定のままです。後からログインする方式と登録済みのユーザーの両方でメールアドレスが確認済みで一致すれば、同じユーザーになります
-- アクセストークンと更新用のトークンは暗号化します（`encryptOAuthTokens`）。Google の ID トークンは平文で保存されます
-- IP アドレスは `cf-connecting-ip` から取ります。`disableIpTracking` はレート制限も止めるので使いません
+- ユーザーの統合は better-auth の既定のままです。後からログインする方式と登録済みのユーザーの両方でメールアドレスが確認済みで一致すれば、同じユーザーになります。確認済みのメールが再利用された場合（退職した会社のアドレスなど）に、別の人が同じユーザーに入れるリスクは受け入れています
+- メールアドレスが未確認のログインでは、ユーザーを作りません（`databaseHooks.user.create.before`）。画面には、ほかの失敗と同じ「ログインできませんでした」が出ます
+- GitHub と Google の API は呼ばないので、アクセストークン、更新用のトークン、ID トークンは保存しません（`databaseHooks.account` で `null` にします）。`encryptOAuthTokens` は、フックを通らない書き込みに備えて残しています
+- ログインはリダイレクト方式だけです。Google の ID トークンを直接送る方式（`disableIdTokenSignIn`）と、ログインの開始で `scopes` を指定する要求は拒否します
+- IP アドレスは `cf-connecting-ip` から取ります
+- **レート制限は、今は本番で効きません。** better-auth の既定は `NODE_ENV` が `production` のときだけ有効で、Worker では `NODE_ENV` を設定していないためです。方式は本番の準備（#20）で決めます
 - CSRF 対策は2つです。`/api/auth/*` は better-auth のオリジン検査、API 全体は Hono の `csrf()` です。`csrf()` は `Content-Type` のないリクエストもフォーム送信とみなすので、テストから `POST` を送るときは `Origin` ヘッダーを付けます
 - better-auth はテストの環境ではオリジン検査を省くため、`disableOriginCheck: false` を指定しています
-- ログには better-auth のメッセージだけを出し、引数は捨てます。`onAPIError` は `throw: true` で、想定外のエラーは Hono の `handleError` が処理します（better-auth に処理させると、クエリのパラメーターがログに出ます）
+- ログには、better-auth のメッセージのコロンより前と、引数のうちエラーの名前とクエリ（`toLogEntry`）だけを出します。コロンの後には送られた URL などが入るためです。`onAPIError` は `throw: true` で、想定外のエラーは Hono の `handleError` が処理します（better-auth に処理させると、クエリのパラメーターがログに出ます）
 - `/api/auth/*` の想定内のエラーは、better-auth の形式で返ります
 - `src/worker/db/auth-schema.ts` は better-auth の CLI が生成します。手で書き換えません。生成し直すときは、次を順に実行します（`auth@` の版は better-auth に合わせます）
 
@@ -98,7 +101,8 @@ pnpm run db:generate
 ```
 
 - 本番の準備（#20）では、次を行います
-  - GitHub と Google の OAuth アプリを本番用に登録し、`BETTER_AUTH_URL` を本番のオリジンにする
+  - GitHub と Google の OAuth アプリを本番用に登録し、`BETTER_AUTH_URL` を本番のオリジンにする（`https` でないと Cookie に `Secure` が付きません）
+  - ログインのレート制限の方式を決める（Cloudflare 側で制限するか、better-auth の `rateLimit` を D1 に保存して有効にするか）。better-auth の既定は、ログインの開始が IP ごとに10秒で3回なので、同じ Wi-Fi の4人が同時にログインできる値にする
   - 利用規約に、ログインで保存する情報（メールアドレス、アイコン画像の URL、IP アドレス、User-Agent）を書く
 
 ### 画面
@@ -129,8 +133,11 @@ pnpm run db:generate
 - `/api/` の下への移動は、ルーターの `Link` ではなく `<a href>` を使います。ログインはリンクではなく `authClient.signIn.social`（`POST`）で始めます。ボタンは `LoginButtons` で、戻り先は `returnTo` に渡します
 - 経路に ID を足したら、`beforeLoad` で `src/client/lib/rejectUnsafeId.ts` を呼びます。ルーターは `%2F` を `/` に戻して渡すため、そのまま API の URL に埋め込むと別の経路を呼べます。URL を組み立てるときは `encodeURIComponent` も通します
 - 招待トークンは URL に残ります。参加の画面を作るときは、参加できたら `replace` で鍋の部屋へ移り、履歴に `/join/...` を残しません
+- ログインの戻り先（`returnTo`）は、認可の開始時に D1 の `verification` に平文で保存されます。参加の画面で `/join/<招待トークン>` を渡すときは、招待トークンが D1 に残る点を踏まえて決めます
+- 検索パラメーターは、経路の `validateSearch` で型を決め、画面では `getRouteApi` で読みます。ログイン失敗の `?error=` は、読んだら URL から消します
 - 画面の描画に失敗すると「エラーが起きました」が出ます（`router.ts` の `defaultErrorComponent`）
-- ログアウトでは `QueryClient` のキャッシュを消します（`UserMenu`。前のユーザーの札が表示されないように）。ログインは認可画面を挟んでページを読み直すので、消す操作は要りません
+- ログアウトでは `QueryClient` のキャッシュを消します（`UserMenu`。前のユーザーの札が表示されないように）。別のタブでのログインや期限切れでユーザーが変わった場合は、`useResetCacheOnUserChange`（`AppLayout`）が取り直します
+- ログイン状態を一度も確認できないまま取得に失敗した場合は、未ログインとして扱わず、再試行を出します（`StashScreen`）
 - 演出は、OS で動きを減らす設定の人には省略します。CSS は Tailwind の `motion-safe:` / `motion-reduce:`、JavaScript で動かすものは `src/client/lib/useReducedMotion.ts` を使います
 
 #### セキュリティヘッダー

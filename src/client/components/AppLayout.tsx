@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
+import { useResetCacheOnUserChange } from "../lib/useResetCacheOnUserChange.ts";
 import { UserMenu } from "./UserMenu.tsx";
 
 export function AppLayout({ children }: { children: ReactNode }) {
+  useResetCacheOnUserChange();
+
   return (
     <div className="min-h-dvh bg-surface text-ink">
       <header className="mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-x-3 px-4 py-3">

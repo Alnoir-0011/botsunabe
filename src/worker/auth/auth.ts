@@ -1,8 +1,10 @@
 import { env } from "cloudflare:workers";
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../db/schema.ts";
+import { toLogEntry } from "../error-handler.ts";
 
 const day = 24 * 60 * 60;
 
@@ -47,16 +49,45 @@ const unusedPaths = [
   "/verify-password",
 ];
 
+// このアプリは GitHub や Google の API を呼ばないので、漏れて困るトークンを持たない
+const noTokens = {
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+};
+
 export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
   baseURL: env.BETTER_AUTH_URL,
   database: drizzleAdapter(drizzle(env.DB), { provider: "sqlite", schema }),
   socialProviders: {
     github: { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET },
-    google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET },
+    google: {
+      clientId: env.GOOGLE_CLIENT_ID,
+      clientSecret: env.GOOGLE_CLIENT_SECRET,
+      disableIdTokenSignIn: true,
+    },
   },
   session: { expiresIn: 30 * day },
+  // トークンは保存しないが指定を残すのは、フックを通らない書き込みがあっても平文にしないため
   account: { encryptOAuthTokens: true },
+  databaseHooks: {
+    // 未確認のメールで作らせないのは、そのアドレスの持ち主が後からログインできなくなるため
+    user: { create: { before: async (user) => user.emailVerified } },
+    account: {
+      create: { before: async () => ({ data: noTokens }) },
+      update: { before: async () => ({ data: noTokens }) },
+    },
+  },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === "/sign-in/social" && ctx.body?.scopes) {
+        throw new APIError("BAD_REQUEST");
+      }
+    }),
+  },
   advanced: {
     // 既定に任せないのは、テストの環境では検査が省かれ、本番と違う動きになるため
     disableOriginCheck: false,
@@ -71,10 +102,13 @@ export const auth = betterAuth({
     throw: true,
   },
   logger: {
-    // 引数を出さないのは、DB のエラーなどが渡され、メールやトークンが入りうるため
-    log: (level, message) => {
-      const text = typeof message === "string" ? message : "(内容は伏せています)";
-      console[level === "debug" || level === "info" ? "log" : level](`[better-auth] ${text}`);
+    // 引数をそのまま出さないのは、DB のエラーなどが渡され、メールやトークンが入りうるため。
+    // メッセージも全文を出さないのは、better-auth が送られた URL などをコロンの後に埋め込むため
+    log: (level, message, ...args) => {
+      const text = typeof message === "string" ? message.split(":")[0] : "(内容は伏せています)";
+      const errors = [message, ...args].filter((value) => value instanceof Error).map(toLogEntry);
+      const method = level === "debug" || level === "info" ? "log" : level;
+      console[method](`[better-auth] ${text}`, ...errors);
     },
   },
   telemetry: { enabled: false },

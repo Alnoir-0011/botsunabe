@@ -4,11 +4,20 @@ import { vi } from "vitest";
 type Result = { error: { status: number } | null };
 
 type SessionState = {
-  data: { user: { name: string } } | null;
+  data: { user: { id: string; name: string } } | null;
   isPending: boolean;
+  error: { status: number } | null;
+  refetch: () => void;
 };
 
-const loggedOut: SessionState = { data: null, isPending: false };
+export const refetchSession = vi.fn();
+
+const loggedOut: SessionState = {
+  data: null,
+  isPending: false,
+  error: null,
+  refetch: refetchSession,
+};
 
 let session = loggedOut;
 const listeners = new Set<() => void>();
@@ -34,19 +43,24 @@ export const authClient = {
 };
 
 export function logInAs(name: string) {
-  change({ data: { user: { name } }, isPending: false });
+  change({ ...loggedOut, data: { user: { id: name, name } } });
 }
 
 export function keepSessionPending() {
-  change({ data: null, isPending: true });
+  change({ ...loggedOut, isPending: true });
 }
 
 export function finishSessionCheckLoggedOut() {
   change(loggedOut);
 }
 
+export function failSessionCheck() {
+  change({ ...loggedOut, error: { status: 500 } });
+}
+
 export function resetAuthClient() {
   session = loggedOut;
   authClient.signIn.social.mockReset();
   authClient.signOut.mockReset();
+  refetchSession.mockReset();
 }

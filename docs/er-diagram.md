@@ -1,6 +1,6 @@
 # ER図
 
-> Claude Docs「没ネタ闇鍋アプリ 要件定義書」の「ER図」タブを Mermaid で書き起こしたものです（2026-12-11 時点）。正本は [Claude Docs](https://claude.ai/artifact/DfDsgeJXaMtDqB1i9zA9JF) です。
+> Claude Docs「没ネタ闇鍋アプリ 要件定義書」の「ER図」タブを Mermaid で書き起こしたものです（2026-12-12 時点）。正本は [Claude Docs](https://claude.ai/artifact/DfDsgeJXaMtDqB1i9zA9JF) です。
 
 鍋の中のデータは鍋ごとに閉じ、閉じるときに記録だけがD1に残ります。
 
@@ -12,7 +12,7 @@ erDiagram
     id user_id FK "ユーザーID → ユーザー"
     string provider "ログイン方式"
     string provider_account_id "外部アカウントID"
-    string oauth_tokens "OAuthのトークン（空を許す）"
+    string oauth_tokens "OAuthのトークン（保存しない。常に空）"
   }
   session["セッション（D1）"] {
     id id

@@ -1,11 +1,13 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
   authClient,
+  failSessionCheck,
   finishSessionCheckLoggedOut,
   keepSessionPending,
   logInAs,
+  refetchSession,
 } from "../../../test/client/authClient.ts";
 import { App } from "../App.tsx";
 import { createAppRouter } from "../router.ts";
@@ -14,6 +16,7 @@ async function renderAt(path: string) {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
   render(<App router={router} />);
   await screen.findByRole("heading", { level: 1, name: "手札置き場" });
+  return router;
 }
 
 const loginButtons = () => screen.queryAllByRole("button", { name: /でログイン/ });
@@ -87,6 +90,49 @@ describe("手札置き場", () => {
     await renderAt("/?error=account_not_linked");
 
     expect(screen.getByRole("alert")).toHaveTextContent("前回と同じ方法でログインしてください");
+  });
+
+  it("失敗の表示は残したまま、URL の error は消す", async () => {
+    const router = await renderAt("/?error=state_mismatch");
+
+    await waitFor(() => expect(router.state.location.searchStr).toBe(""));
+    expect(screen.getByRole("alert")).toHaveTextContent("ログインできませんでした");
+  });
+
+  it("ログインしたあとにログアウトしても、前の失敗は表示しない", async () => {
+    await renderAt("/?error=state_mismatch");
+
+    act(() => logInAs("Taro"));
+    act(() => finishSessionCheckLoggedOut());
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("ログイン状態を確かめられなければ、未ログインとして扱わず、そのことを伝える", async () => {
+    failSessionCheck();
+
+    await renderAt("/");
+
+    expect(screen.getByRole("alert")).toHaveTextContent("ログイン状態を確認できませんでした");
+    expect(loginButtons()).toEqual([]);
+  });
+
+  it("確かめられなかったときは、もう一度確かめられる", async () => {
+    failSessionCheck();
+    await renderAt("/");
+
+    fireEvent.click(screen.getByRole("button", { name: "もう一度確認する" }));
+
+    expect(refetchSession).toHaveBeenCalled();
+  });
+
+  it("未ログインと分かったあとの確認の失敗では、ログインのボタンを出したままにする", async () => {
+    await renderAt("/");
+
+    act(() => failSessionCheck());
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(loginButtons()).toHaveLength(2);
   });
 
   it("失敗していなければ、何も伝えない", async () => {

@@ -6,6 +6,7 @@ export function UserMenu() {
   const { data: session } = authClient.useSession();
   const queryClient = useQueryClient();
   const [failed, setFailed] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   if (!session) {
     return null;
@@ -16,8 +17,14 @@ export function UserMenu() {
       return;
     }
     setFailed(false);
-    const { error } = await authClient.signOut();
-    if (error) {
+    setLeaving(true);
+    // 戻り値の error だけを見ないのは、通信できないと例外になり、失敗が伝わらないため
+    const loggedOut = await authClient.signOut().then(
+      ({ error }) => !error,
+      () => false,
+    );
+    setLeaving(false);
+    if (!loggedOut) {
       setFailed(true);
       return;
     }
@@ -29,7 +36,12 @@ export function UserMenu() {
     <>
       <div className="flex min-w-0 items-center gap-3">
         <span className="truncate">{session.user.name}</span>
-        <button type="button" className="shrink-0 underline" onClick={logOut}>
+        <button
+          type="button"
+          className="shrink-0 underline disabled:opacity-60"
+          disabled={leaving}
+          onClick={logOut}
+        >
           ログアウト
         </button>
       </div>

@@ -1,7 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authClient, logInAs } from "../../../test/client/authClient.ts";
+import {
+  authClient,
+  finishSessionCheckLoggedOut,
+  logInAs,
+} from "../../../test/client/authClient.ts";
 import { AppLayout } from "./AppLayout.tsx";
 
 function renderLayout() {
@@ -68,6 +72,48 @@ describe("画面の上部", () => {
     fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("ログアウトできませんでした");
+    expect(queryClient.getQueryData(["cards"])).toEqual(["前のユーザーの札"]);
+  });
+
+  it("通信できずにログアウトできないときも、そのことを伝え、データは残す", async () => {
+    logInAs("Taro");
+    authClient.signOut.mockRejectedValue(new TypeError("Failed to fetch"));
+    const queryClient = renderLayout();
+
+    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("ログアウトできませんでした");
+    expect(queryClient.getQueryData(["cards"])).toEqual(["前のユーザーの札"]);
+  });
+
+  it("ログアウトしている間は、続けて押せない", () => {
+    logInAs("Taro");
+    authClient.signOut.mockReturnValue(new Promise(() => {}));
+    renderLayout();
+
+    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+
+    expect(screen.getByRole("button", { name: "ログアウト" })).toBeDisabled();
+  });
+
+  it.each([
+    ["別のユーザーに切り替わった", () => logInAs("Hanako")],
+    ["ログインが切れた", () => finishSessionCheckLoggedOut()],
+  ])("%sら、取得済みのデータを消す", (_name, change) => {
+    logInAs("Taro");
+    const queryClient = renderLayout();
+
+    act(change);
+
+    expect(queryClient.getQueryData(["cards"])).toBeUndefined();
+  });
+
+  it("同じユーザーのままなら、取得済みのデータを残す", () => {
+    logInAs("Taro");
+    const queryClient = renderLayout();
+
+    act(() => logInAs("Taro"));
+
     expect(queryClient.getQueryData(["cards"])).toEqual(["前のユーザーの札"]);
   });
 });

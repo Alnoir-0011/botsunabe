@@ -30,14 +30,21 @@ for (const { name, id, authorizeUrl } of providers) {
     expect(url.searchParams.get("redirect_uri")).toBe(`${baseURL}/api/auth/callback/${id}`);
   });
 
-  test(`${name} の認可画面でキャンセルすると、手札置き場に失敗が表示される`, async ({ page }) => {
+  test(`${name} の認可画面でキャンセルすると、手札置き場に失敗が表示される`, async ({
+    page,
+    baseURL,
+  }) => {
     const url = await openAuthorizePage(page, name, authorizeUrl);
     const state = url.searchParams.get("state") ?? "";
 
+    const callback = page.waitForResponse((response) =>
+      response.url().includes(`/api/auth/callback/${id}`),
+    );
     await page.goto(`/api/auth/callback/${id}?error=access_denied&state=${state}`);
 
     // state の Cookie が届かなければ、access_denied ではなく state_mismatch になる
-    await expect(page).toHaveURL(/\?error=access_denied/);
+    expect((await callback).headers().location).toContain("error=access_denied");
+    await expect(page).toHaveURL(`${baseURL}/`);
     await expect(page.getByRole("alert")).toContainText("ログインできませんでした");
     await expect(page.getByRole("button", { name: `${name} でログイン` })).toBeVisible();
   });

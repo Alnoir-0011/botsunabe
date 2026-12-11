@@ -3,9 +3,15 @@ import { authClient } from "../lib/authClient.ts";
 import { Spinner } from "./Spinner.tsx";
 
 const providers = [
-  { id: "github", name: "GitHub" },
-  { id: "google", name: "Google" },
+  { id: "github", name: "GitHub", logo: "/github-mark.svg" },
+  { id: "google", name: "Google", logo: "/google-g.png" },
 ] as const;
+
+// テーマの色やフォントを使わないのは、Google の規約で見た目が決まっていて、
+// GitHub のボタンも Google より目立たせられないため。
+// 押せない間にボタン全体を薄くしないのは、ロゴの色が変わるため
+const buttonClass =
+  "flex h-10 w-full items-center justify-center gap-2.5 rounded border border-[#747775] bg-white px-3 font-login text-sm font-medium text-[#1f1f1f] disabled:text-[#1f1f1f]/50";
 
 type ProviderId = (typeof providers)[number]["id"];
 
@@ -60,14 +66,16 @@ export function LoginButtons({ returnTo, errorCode }: Props) {
         <button
           key={provider.id}
           type="button"
-          className="flex w-full items-center justify-center gap-2 rounded-lg border-2 border-ink px-4 py-3 font-bold disabled:opacity-60"
+          className={buttonClass}
           disabled={movingTo !== undefined}
           onClick={() => logIn(provider.id)}
         >
+          {/* object-contain にするのは、正方形でないロゴを引き伸ばさないため */}
+          <img src={provider.logo} alt="" className="size-5 shrink-0 object-contain" />
           {movingTo === provider.id ? (
             <>
-              <Spinner />
               {provider.name} でログイン中
+              <Spinner />
             </>
           ) : (
             `${provider.name} でログイン`

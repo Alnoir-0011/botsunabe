@@ -19,6 +19,23 @@ describe("LoginButtons", () => {
     });
   });
 
+  const logos = (name: string) =>
+    Array.from(screen.getByRole("button", { name }).querySelectorAll("img"), (image) =>
+      image.getAttribute("src"),
+    );
+
+  it.each([
+    ["GitHub", "/github-mark.svg"],
+    ["Google", "/google-g.png"],
+  ])("%s のボタンには、移動中もそのロゴを出す", (provider, src) => {
+    render(<LoginButtons returnTo="/" />);
+    expect(logos(`${provider} でログイン`)).toEqual([src]);
+
+    fireEvent.click(screen.getByRole("button", { name: `${provider} でログイン` }));
+
+    expect(logos(`${provider} でログイン中`)).toEqual([src]);
+  });
+
   it("ログインを始められなければ、そのことを伝える", async () => {
     authClient.signIn.social.mockResolvedValue({ error: { status: 500 } });
     render(<LoginButtons returnTo="/" />);

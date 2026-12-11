@@ -12,7 +12,8 @@
       "!**/*.md",
       "!**/migrations/meta",
       "!src/worker/pot/migrations/migrations.js",
-      "!src/client/routeTree.gen.ts"
+      "!src/client/routeTree.gen.ts",
+      "!public/github-mark.svg"
     ]
   },
   "formatter": {

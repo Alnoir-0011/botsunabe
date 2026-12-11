@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import migrations from "./pot/migrations/migrations.js";
+import migrations from "@/worker/pot/migrations/migrations.js";
 
 describe("Pot", () => {
   it("RPC で呼び出せる", async () => {

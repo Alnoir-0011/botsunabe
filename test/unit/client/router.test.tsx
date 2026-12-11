@@ -1,10 +1,10 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { App } from "./App.tsx";
-import { createAppRouter } from "./router.ts";
+import { App } from "@/client/App.tsx";
+import { createAppRouter } from "@/client/router.ts";
 
-vi.mock("./screens/HistoryScreen.tsx", () => ({
+vi.mock("@/client/screens/HistoryScreen.tsx", () => ({
   HistoryScreen: () => {
     throw new Error("描画に失敗");
   },

@@ -12,7 +12,7 @@
     "drizzle.config.ts",
     "drizzle.pot.config.ts",
     "scripts",
-    "e2e",
-    "e2e-preview"
+    "test/e2e",
+    "test/e2e-preview"
   ]
 }

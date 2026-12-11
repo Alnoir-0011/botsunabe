@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { PotRoom, type PotRoomStage } from "./PotRoom.tsx";
+import { PotRoom, type PotRoomStage } from "@/client/screens/PotRoom.tsx";
 
 describe("PotRoom", () => {
   it.each<[PotRoomStage, string]>([

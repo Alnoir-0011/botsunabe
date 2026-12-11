@@ -1,5 +1,5 @@
+import { network, unhandledRequests } from "@test/worker/network.ts";
 import { afterAll, afterEach, beforeAll, expect } from "vitest";
-import { network, unhandledRequests } from "./network.ts";
 
 const message = "テストで差し替えていない外部への通信";
 

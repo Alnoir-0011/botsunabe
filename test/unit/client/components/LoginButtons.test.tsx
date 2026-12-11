@@ -1,7 +1,7 @@
+import { authClient } from "@test/client/authClient.ts";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { authClient } from "../../../test/client/authClient.ts";
-import { LoginButtons } from "./LoginButtons.tsx";
+import { LoginButtons } from "@/client/components/LoginButtons.tsx";
 
 describe("LoginButtons", () => {
   it.each([

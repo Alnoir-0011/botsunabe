@@ -1,7 +1,7 @@
 import { exports } from "cloudflare:workers";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { apiHeaders } from "./api-headers.ts";
+import { apiHeaders } from "@/worker/api-headers.ts";
 
 const expected = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 

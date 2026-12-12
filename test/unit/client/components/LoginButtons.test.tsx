@@ -1,24 +1,58 @@
 import { authClient } from "@test/client/authClient.ts";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { findToast, toastRegion } from "@test/client/toast.ts";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { LoginButtons } from "@/client/components/LoginButtons.tsx";
+import { Toaster } from "@/client/components/Toaster.tsx";
 
 describe("LoginButtons", () => {
   it.each([
     ["GitHub でログイン", "github"],
     ["Google でログイン", "google"],
-  ])("「%s」は、成功しても失敗しても指定した画面へ戻す", (name, provider) => {
+  ])("「%s」は、成功の戻り先にだけ目印を付けて、指定した画面へ戻す", (name, provider) => {
     render(<LoginButtons returnTo="/join/example" />);
 
     fireEvent.click(screen.getByRole("button", { name }));
 
     expect(authClient.signIn.social).toHaveBeenCalledWith({
       provider,
-      callbackURL: "/join/example",
+      callbackURL: "/join/example?login=success",
       errorCallbackURL: "/join/example",
-      newUserCallbackURL: "/settings?welcome=true",
+      newUserCallbackURL: "/settings?welcome=true&login=success",
     });
   });
+
+  it("戻り先にすでに検索パラメーターがあるときは、「&」でつないでログイン成功の目印を付ける", () => {
+    render(<LoginButtons returnTo="/a?b=1" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));
+
+    expect(authClient.signIn.social).toHaveBeenCalledWith({
+      provider: "github",
+      callbackURL: "/a?b=1&login=success",
+      errorCallbackURL: "/a?b=1",
+      newUserCallbackURL: "/settings?welcome=true&login=success",
+    });
+  });
+
+  it.each([
+    ["/a#x", "/a?login=success#x"],
+    ["/a?b=1#x", "/a?b=1&login=success#x"],
+  ])(
+    "戻り先「%s」にフラグメントがあるときは、ログイン成功の目印をフラグメントの前に付ける",
+    (returnTo, callbackURL) => {
+      render(<LoginButtons returnTo={returnTo} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));
+
+      expect(authClient.signIn.social).toHaveBeenCalledWith({
+        provider: "github",
+        callbackURL,
+        errorCallbackURL: returnTo,
+        newUserCallbackURL: "/settings?welcome=true&login=success",
+      });
+    },
+  );
 
   const logos = (name: string) =>
     Array.from(screen.getByRole("button", { name }).querySelectorAll("img"), (image) =>
@@ -37,15 +71,89 @@ describe("LoginButtons", () => {
     expect(logos(`${provider} でログイン中`)).toEqual([src]);
   });
 
-  it("ログインを始められなければ、そのことを伝える", async () => {
-    authClient.signIn.social.mockResolvedValue({ error: { status: 500 } });
-    render(<LoginButtons returnTo="/" />);
+  describe("ログインを始められなかったとき", () => {
+    const failedMessage = "ログインできませんでした。もう一度お試しください。";
 
-    fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));
+    const failures: [string, () => unknown][] = [
+      [
+        "サーバーが拒否した",
+        () => authClient.signIn.social.mockResolvedValue({ error: { status: 500 } }),
+      ],
+      [
+        "通信できない",
+        () => authClient.signIn.social.mockRejectedValue(new TypeError("Failed to fetch")),
+      ],
+    ];
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("ログインできませんでした");
-    expect(screen.getByRole("button", { name: "GitHub でログイン" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Google でログイン" })).toBeEnabled();
+    function renderWithToaster() {
+      return render(
+        <>
+          <LoginButtons returnTo="/" />
+          <Toaster />
+        </>,
+      );
+    }
+
+    const githubButton = () => screen.getByRole("button", { name: "GitHub でログイン" });
+
+    async function failToLogIn() {
+      const view = renderWithToaster();
+      fireEvent.click(githubButton());
+      await findToast(failedMessage);
+      return view;
+    }
+
+    it.each(failures)("%sときは、失敗をトーストで伝える", async (_case, fail) => {
+      fail();
+
+      await failToLogIn();
+
+      expect(within(toastRegion()).getByText(failedMessage)).toBeInTheDocument();
+    });
+
+    it.each(failures)(
+      "%sときのトーストは、エラーなので alert を1つだけ出す",
+      async (_case, fail) => {
+        fail();
+
+        await failToLogIn();
+
+        expect(screen.getAllByRole("alert")).toHaveLength(1);
+      },
+    );
+
+    it.each(failures)("%sときは、ボタンの近くに失敗の文を出さない", async (_case, fail) => {
+      fail();
+
+      const { container } = await failToLogIn();
+
+      expect(within(container).queryByText(/ログインできませんでした/)).not.toBeInTheDocument();
+      expect(within(container).queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it.each(failures)("%sときは、どのボタンも押せる状態に戻す", async (_case, fail) => {
+      fail();
+
+      await failToLogIn();
+
+      expect(githubButton()).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Google でログイン" })).toBeEnabled();
+    });
+
+    it.each(failures)(
+      "%sときに、もう一度押してまた失敗しても、トーストは1つのまま",
+      async (_case, fail) => {
+        fail();
+        await failToLogIn();
+        await waitFor(() => expect(githubButton()).toBeEnabled());
+
+        fireEvent.click(githubButton());
+        await waitFor(() => expect(authClient.signIn.social).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(githubButton()).toBeEnabled());
+
+        expect(within(toastRegion()).getAllByText(failedMessage)).toHaveLength(1);
+      },
+    );
   });
 
   it("認可画面へ移るまで、移動中と伝え、どのボタンも押せなくする", () => {
@@ -55,16 +163,6 @@ describe("LoginButtons", () => {
 
     expect(screen.getByRole("button", { name: "GitHub でログイン中" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Google でログイン" })).toBeDisabled();
-  });
-
-  it("通信できなくても、失敗を伝えてボタンを押せる状態に戻す", async () => {
-    authClient.signIn.social.mockRejectedValue(new TypeError("Failed to fetch"));
-    render(<LoginButtons returnTo="/" />);
-
-    fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("ログインできませんでした");
-    expect(screen.getByRole("button", { name: "GitHub でログイン" })).toBeEnabled();
   });
 
   it("ブラウザの「戻る」で画面が復元されたら、ボタンを押せる状態に戻す", () => {

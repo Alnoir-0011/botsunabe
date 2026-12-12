@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { authClient } from "../lib/authClient.ts";
+import { toLoginErrorMessage } from "../lib/loginErrorMessage.ts";
+import { useToast } from "../lib/toast.ts";
 import { Spinner } from "./Spinner.tsx";
 
 const providers = [
@@ -15,22 +17,21 @@ const buttonClass =
 
 type ProviderId = (typeof providers)[number]["id"];
 
-type Props = {
-  returnTo: string;
-  errorCode?: string;
-};
-
-function toMessage(errorCode: string) {
-  if (errorCode === "account_not_linked") {
-    return "このメールアドレスは、別の方法で登録されています。前回と同じ方法でログインしてください。";
-  }
-  return "ログインできませんでした。もう一度お試しください。";
+// URL や URLSearchParams で組み立て直さないのは、既存の検索パラメーターが再エンコードされ、戻り先が変わるため
+function withLoginSuccess(path: string) {
+  const fragmentStart = path.indexOf("#");
+  const body = fragmentStart === -1 ? path : path.slice(0, fragmentStart);
+  const fragment = fragmentStart === -1 ? "" : path.slice(fragmentStart);
+  return `${body}${body.includes("?") ? "&" : "?"}login=success${fragment}`;
 }
 
-export function LoginButtons({ returnTo, errorCode }: Props) {
-  const [startError, setStartError] = useState<string>();
+type Props = {
+  returnTo: string;
+};
+
+export function LoginButtons({ returnTo }: Props) {
+  const toast = useToast();
   const [movingTo, setMovingTo] = useState<ProviderId>();
-  const shownError = startError ?? errorCode;
 
   // 移動中のままにしないのは、ブラウザの「戻る」で画面が復元されると、ボタンが押せないまま残るため
   useEffect(() => {
@@ -44,29 +45,27 @@ export function LoginButtons({ returnTo, errorCode }: Props) {
   }, []);
 
   async function logIn(provider: ProviderId) {
-    setStartError(undefined);
     setMovingTo(provider);
     // 戻り値の error だけを見ないのは、通信できないと例外になり、ボタンが押せないまま残るため
     const started = await authClient.signIn
       .social({
         provider,
-        callbackURL: returnTo,
+        callbackURL: withLoginSuccess(returnTo),
         errorCallbackURL: returnTo,
-        newUserCallbackURL: "/settings?welcome=true",
+        newUserCallbackURL: withLoginSuccess("/settings?welcome=true"),
       })
       .then(
         ({ error }) => !error,
         () => false,
       );
     if (!started) {
-      setStartError("start_failed");
+      toast.error(toLoginErrorMessage());
       setMovingTo(undefined);
     }
   }
 
   return (
     <div className="mt-4 space-y-3">
-      {shownError !== undefined && <p role="alert">{toMessage(shownError)}</p>}
       {providers.map((provider) => (
         <button
           key={provider.id}

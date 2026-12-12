@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart TD
-  startApp(("アプリを開く<br>（ログイン済み）"))
+  startApp(("アプリを開く"))
   startInvite(("招待URLを開く"))
 
   s01["S-01 手札置き場<br>ログインして札を貯める"]
@@ -14,6 +14,7 @@ flowchart TD
   s10["S-10 鍋の記録<br>一品と割り当て"]
   s02["S-02 没鍋を開く<br>奉行：人数とラウンド数"]
   s03["S-03 参加<br>招待URL・ゲスト可"]
+  s12["S-12 ログイン<br>GitHub・Google を選ぶ"]
   login["ログイン（外部）<br>GitHub・Google"]
   s11["S-11 設定<br>表示名を変える"]
   s04["S-04 待合<br>手札を持ち込む・作る"]
@@ -23,7 +24,10 @@ flowchart TD
   s08["S-08 登録の案内<br>アカウント作成"]
   closed((("鍋が閉じる<br>記録は履歴に残る")))
 
-  startApp --> s01
+  startApp -- ログイン済み --> s01
+  startApp -- 未ログイン --> s12
+  s12 <--> login
+  login -- ログイン後、元の画面へ --> s01
   s01 -- 履歴を開く --> s09
   s09 -- 記録を開く --> s10
   s01 -- 没鍋を開く --> s02

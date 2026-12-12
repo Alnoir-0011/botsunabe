@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { logInAs } from "@test/client/authClient.ts";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "@/client/App.tsx";
@@ -12,6 +13,7 @@ vi.mock("@/client/screens/HistoryScreen.tsx", () => ({
 
 describe("画面の描画に失敗したとき", () => {
   it("アプリ名を残して「エラーが起きました」を表示する", async () => {
+    logInAs("Taro");
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
 

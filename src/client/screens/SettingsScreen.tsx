@@ -1,14 +1,13 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type SyntheticEvent, useState } from "react";
 import { maxUserNameLength, parseUserName, type UserNameError } from "../../shared/user-name.ts";
-import { LoginButtons } from "../components/LoginButtons.tsx";
 import { Screen } from "../components/Screen.tsx";
 import { SessionGate } from "../components/SessionGate.tsx";
 import { Spinner } from "../components/Spinner.tsx";
 import { authClient } from "../lib/authClient.ts";
 import { useToast } from "../lib/toast.ts";
 
-const route = getRouteApi("/settings");
+const route = getRouteApi("/_authed/settings");
 
 const inputErrors: Record<UserNameError, string> = {
   empty: "表示名を入力してください。",
@@ -86,18 +85,13 @@ export function SettingsScreen() {
     <Screen title="設定">
       <SessionGate>
         {(session) =>
-          session ? (
+          session && (
             <>
               {welcome && (
                 <p className="mt-4">表示名を確認してください。変えない場合は、このまま進めます。</p>
               )}
               {/* key を付けるのは、別のユーザーに切り替わったときに、前の人の入力を残さないため */}
               <UserNameForm key={session.user.id} currentName={session.user.name} />
-            </>
-          ) : (
-            <>
-              <p className="mt-4">設定を変えるには、ログインしてください。</p>
-              <LoginButtons returnTo="/settings" />
             </>
           )
         }

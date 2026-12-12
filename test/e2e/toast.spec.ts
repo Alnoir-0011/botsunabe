@@ -1,40 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
 
-const githubAuthorizeUrl = "https://github.com/login/oauth/authorize";
-
-// 本物の認可画面を開かないのは、テストから GitHub へ通信しないため
-async function openAuthorizePageFromSettings(page: Page) {
-  await page.route(`${githubAuthorizeUrl}**`, (route) =>
-    route.fulfill({ body: "認可画面の代わり" }),
-  );
-  await page.goto("/settings");
-  await page.getByRole("button", { name: "GitHub でログイン" }).click();
-  await page.waitForURL(`${githubAuthorizeUrl}**`);
-  return new URL(page.url());
-}
-
 function toastRegion(page: Page) {
   return page.getByRole("region", { name: "通知" });
 }
 
-test("画面を移動しても、トーストが残る", async ({ page, baseURL }) => {
-  const url = await openAuthorizePageFromSettings(page);
-  const state = url.searchParams.get("state") ?? "";
-
-  await page.goto(`/api/auth/callback/github?error=access_denied&state=${state}`);
-
-  await expect(page).toHaveURL(`${baseURL}/settings`);
-  await expect(toastRegion(page)).toContainText("ログインできませんでした");
-
-  await page.getByRole("link", { name: "手札置き場へ" }).click();
-
-  await expect(page).toHaveURL(`${baseURL}/`);
-  await expect(page.getByRole("heading", { level: 1, name: "手札置き場" })).toBeVisible();
-  await expect(toastRegion(page)).toContainText("ログインできませんでした");
-});
-
 test("キーボードだけで、トーストを閉じられる", async ({ page }) => {
-  await page.goto("/?error=state_mismatch");
+  await page.goto("/login?error=state_mismatch");
   const region = toastRegion(page);
   await expect(region).toContainText("ログインできませんでした");
 
@@ -54,7 +25,7 @@ test("キーボードだけで、トーストを閉じられる", async ({ page 
 
 test("動きを減らす設定のときは、トーストの出入りに時間をかけない", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/?error=state_mismatch");
+  await page.goto("/login?error=state_mismatch");
   const toast = toastRegion(page).locator('[role="alertdialog"]');
   await expect(toast).toBeVisible();
 
@@ -67,7 +38,7 @@ test("動きを減らす設定のときは、トーストの出入りに時間�
 
 test("動きを減らさない設定のときは、トーストの出入りに時間をかける", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/?error=state_mismatch");
+  await page.goto("/login?error=state_mismatch");
   const toast = toastRegion(page).locator('[role="alertdialog"]');
   await expect(toast).toBeVisible();
 
@@ -82,10 +53,10 @@ test("未ログインで login=success の目印つきの URL を開いても、
   page,
   baseURL,
 }) => {
-  await page.goto("/?login=success");
+  await page.goto("/login?login=success");
 
   // URL が変わるのはセッションの確認が済んだあとなので、そのあとに確かめないと、出ないことの確認が空振りする
-  await expect(page).toHaveURL(`${baseURL}/`);
+  await expect(page).toHaveURL(`${baseURL}/login`);
   expect(new URL(page.url()).searchParams.has("login")).toBe(false);
   await expect(toastRegion(page).getByText("ログインしました")).toHaveCount(0);
 });
@@ -94,10 +65,9 @@ test("未ログインで welcome と login=success を開くと、トースト�
   page,
   baseURL,
 }) => {
-  await page.goto("/settings?welcome=true&login=success");
+  await page.goto("/join/example?welcome=true&login=success");
 
-  await expect(page).toHaveURL(`${baseURL}/settings?welcome=true`);
-  await expect(page.getByText("設定を変えるには、ログインしてください。")).toBeVisible();
+  await expect(page).toHaveURL(`${baseURL}/join/example?welcome=true`);
   await expect(toastRegion(page).getByText("ログインしました")).toHaveCount(0);
 });
 
@@ -105,7 +75,7 @@ test.describe("幅360px", () => {
   test.use({ viewport: { width: 360, height: 640 } });
 
   test("トーストの表示中も、横スクロールが出ない", async ({ page }) => {
-    await page.goto("/?error=state_mismatch");
+    await page.goto("/login?error=state_mismatch");
     await expect(toastRegion(page)).toContainText("ログインできませんでした");
     await page.evaluate("document.fonts.ready.then(() => true)");
 
@@ -115,7 +85,7 @@ test.describe("幅360px", () => {
   });
 
   test("トーストの領域が、画面の内側に収まる", async ({ page }) => {
-    await page.goto("/?error=state_mismatch");
+    await page.goto("/login?error=state_mismatch");
     const region = toastRegion(page);
     await expect(region).toContainText("ログインできませんでした");
 

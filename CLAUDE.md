@@ -9,7 +9,7 @@
 | ファイル | 内容 |
 | --- | --- |
 | [docs/requirements.md](docs/requirements.md) | 要件定義書の全文（ルール、機能 F-01〜F-19、AI 生成の仕様、画面、データモデル、非機能要件、技術構成） |
-| [docs/screen-flow.md](docs/screen-flow.md) | 画面遷移図（S-01〜S-11） |
+| [docs/screen-flow.md](docs/screen-flow.md) | 画面遷移図（S-01〜S-12） |
 | [docs/er-diagram.md](docs/er-diagram.md) | ER 図（15種類のデータと保存先） |
 
 `docs/` は Claude Docs の要件定義書の写しです。食い違ったら Claude Docs が正です。
@@ -130,9 +130,18 @@ pnpm run db:generate
 | S-09 履歴 | `/history` |
 | S-10 鍋の記録 | `/history/$recordId` |
 | S-11 設定 | `/settings` |
+| S-12 ログイン | `/login` |
 
 - `src/client/routes/` には経路の定義だけを置き、画面は `src/client/screens/` に置きます
-- ログインが必要な画面は、`SessionGate` でログイン状態の確認中と確認失敗の表示を出します。S-11 は未ログインでもログインのボタンを出します
+- ログインが必要な画面（S-01、S-02、S-09、S-10、S-11）は、pathless layout 経路 `src/client/routes/_authed.tsx` の子です。経路の ID は `/_authed/settings` のように `_authed` が付くので、`getRouteApi` にはその ID を渡します。ログインが必要な画面を足すときは、`_authed.*.tsx` の名前で作ります
+- `_authed` の `beforeLoad` は `fetchSession()`（`authClient.getSession()` の失敗を `SessionCheckError` にする）でログイン状態を確かめ、未ログインなら `/login?returnTo=<元の href>` へ `redirect` します。`returnTo` からは、ログインの結果の検索パラメーター（`login`、`error`、`error_description`）を除きます（`toReturnTo`）。残すと、次のログインで `login=success` が2つになり、成功のトーストが出ないためです。`useSession` ではなく `getSession()` なのは、`beforeLoad` が hook を呼べないためで、画面を移るたびに `/api/auth/get-session` の通信が1回増えます。`/join/$inviteToken`、`/pots/$potId` とその子（ゲストが入る）、`/login` は `_authed` の外です
+- `getSession()` が失敗したとき（`error` が返る、通信の失敗で例外になる）は、未ログインとして移さず、`SessionCheckError` を投げます。`_authed` の `errorComponent` が、見出し「ログイン状態の確認」と、「ログイン状態を確認できませんでした。」「もう一度確認する」（`router.invalidate()`。`SessionCheckFailed`、`SessionGate` と共通）を出します。ほかのエラーは `ErrorScreen` です。有効なセッションでも、移動のときの通信が1回失敗すると、この表示になります。直前の結果を使い回さないのは、期限切れを見逃さないためで、この影響は受け入れています
+- S-12（`/login`）は、GitHub と Google のログインボタン（`LoginButtons`）を置きます。ログイン済みで開くと、`returnTo`（なければ `/`）へ移ります。`getSession()` が失敗したときは移さず、ボタンを出します（ボタンが一番必要な画面のため）
+- 戻り先 `returnTo` は、`/login` の `validateSearch` で `src/client/lib/parseReturnTo.ts` を通します。同じオリジンのパス（検索とハッシュを含む）だけを通し、`//`、`\`、外部の URL、制御文字（C0・C1）、パス部分の `%2F` と `%5C`、`/login` 自身、`/api` 以下は、黙って `/` にします。移動を繰り返さないためと、Worker の経路へ移らないためです。`.` や `..` で解決すると別のパスになる値（`/x/../api/…`）も `/` にします。大文字小文字は区別せずに `/login` と `/api` を判定します（ルーターの一致が区別しないため）。`\` や `%2F` を捨てるのは、better-auth の `callbackURL` の検査が `403` にし、そのリンクからログインできなくなるためです
+- ログインの失敗の戻り先（`errorCallbackURL`）は `/login?returnTo=<エンコード済み>` です（`returnTo` が `/` のときは `/login`）。保護対象の画面を指すと、`/login` への移動で `?error=` が消え、失敗が伝わらないためです。better-auth が戻り先を決められないときの `onAPIError.errorURL` も `/login` です。失敗はこれまでどおり、トーストで伝えます
+- 保護対象の画面を開いたまま、期限切れや別のタブでのログアウトで未ログインに変わったときは、`useResetCacheOnUserChange` が `router.invalidate()` を呼び、`beforeLoad` を動かし直して `/login?returnTo=<現在地>` へ移します。`beforeLoad` は移動のときにしか動かないためです。自分でログアウトしたとき（`UserMenu`）は、保護対象の画面にいれば、戻り先を付けずに `/login` へ移します。共用の端末で次にログインする人を、前の人が見ていた画面へ移さないためです。なお、`invalidate()` は `_authed` の外の経路の `beforeLoad` も動かし直すので、鍋との接続を親の経路に持たせるとき（#8）は、未ログインへの変化で接続が張り直されないかを確かめます
+- `/` が未ログインでは `/login` へ移るので、アプリを開いた未ログインの人は、最初にログイン画面を見ます。画面を移すだけではデータは守れません。データの保護は、サーバー側の `requireUser`（未ログインは `401`）で行います
+- `SessionGate` は、`useSession` の確認中と確認失敗の表示のために残しています（設定の `SettingsScreen`）。`beforeLoad` で確かめたあとでも、`useSession` の取得が終わるまでは、セッションの値がありません
 - S-11 はヘッダーの名前から開きます。鍋の部屋から開くと部屋を離れるので、鍋との接続を作るときに扱いを決めます（#8）
 - `src/client/routeTree.gen.ts` は自動生成で、Git に入れます。手で書き換えません。経路を足したり消したりしたら、`pnpm run dev` か `pnpm run build` で生成し直してから `typecheck` します
 - S-08 を鍋の部屋の子の経路にしているのは、鍋が閉じる前に登録する必要があるためです。鍋との接続は、親の経路 `pots.$potId.tsx` で持ちます
@@ -146,8 +155,8 @@ pnpm run db:generate
 - ログイン成功の目印 `login=success` は、`LoginButtons` が `callbackURL`（成功の戻り先）と `newUserCallbackURL` にだけ付けます（`errorCallbackURL` には付けません）。戻り先に `#` があるときは、目印を `#` の前に付けます。OAuth の移動でページが読み直され、メモリ上のトーストは消えるため、URL で渡します。`useLoginResultToast` は、セッションの確認が終わるまで待ち（確認に失敗している間も待ちます。未ログインと同じに扱うと、ログインできているのに目印を捨てるため。`SessionGate` が出す再試行で取得できたら、そのとき処理します）、ログイン中のときだけ「ログインしました。」を出します。未ログインなら、何も出さずに目印だけ捨てます（URL を手で組み立てても出ません）。`success` 以外の値は `validateSearch` で捨てます
 - `?error=` は、better-auth が付ける `error_description` と一緒に URL から消します。ルーターは `?error=123`、`?error=true`、`?error=null` を数値、真偽値、null として読み、`?error={"a":1}` はオブジェクトとして読みます。`validateSearch` は、文字列のときだけその値を、文字列でなければ空文字を通し（`error_description` も同じ）、どの値でもログインの失敗として扱います。`String()` にしないのは、オブジェクトでは例外を投げて、画面全体が「エラーが起きました」になり、URL に残るので再読み込みしても直らないためです。ログイン中は、`?error=` が付いていてもトーストを出さず、URL からだけ消します（偽の URL でログインの失敗を見せないため）。未ログインで出したログイン失敗のトーストは、別のタブでのログインなどでログイン中になったら閉じます（ほかのトーストは閉じません）。`?error=` と `login=success` が同時にあるときは、失敗だけを出します
 - 画面の描画に失敗すると「エラーが起きました」が出ます（`router.ts` の `defaultErrorComponent`）
-- ログアウトでは `QueryClient` のキャッシュとトーストを消してから、「ログアウトしました。」を出します（`UserMenu`。前のユーザーの札やメッセージが残らないように）。ユーザーが変わった場合は、`useResetCacheOnUserChange`（`AppLayout`）が、データを取り直し、トーストを消します。別のユーザーに変わったときは全部、未ログインに変わったとき（ログアウトや期限切れ）は「ログアウトしました。」の成功のトースト以外を消します（`closeAllToastsExcept`）。以前は `UserMenu` が立てる合図の ref で「消さない」を伝えていましたが、ログアウトの直後に出た別のトーストが残るため、やめました。未ログインからログイン中への変化では、何も消しません。ログアウトの直後に、再ログインと期限切れが約6秒以内に続くと、前の「ログアウトしました。」が残ることがあります（自動で消えるため、受け入れています）。`closeAllToastsExcept` のために、`toast.ts` は出したトーストの id を集合として持ちます（Base UI の `toastManager` に、表示中の一覧を取る手段がないため）
-- ログイン状態を一度も確認できないまま取得に失敗した場合は、未ログインとして扱わず、再試行を出します（`StashScreen`）
+- ログアウトでは `QueryClient` のキャッシュとトーストを消してから、「ログアウトしました。」を出します（`UserMenu`。前のユーザーの札やメッセージが残らないように）。ユーザーが変わった場合は、`useResetCacheOnUserChange`（`AppLayout`）が、データを取り直し、トーストを消します。別のユーザーに変わったときは全部、未ログインに変わったとき（ログアウトや期限切れ）は「ログアウトしました。」の成功のトースト以外を消し、`router.invalidate()` で `/login` への移動を動かします（`closeAllToastsExcept`）。以前は `UserMenu` が立てる合図の ref で「消さない」を伝えていましたが、ログアウトの直後に出た別のトーストが残るため、やめました。未ログインからログイン中への変化では、何も消しません。ログアウトの直後に、再ログインと期限切れが約6秒以内に続くと、前の「ログアウトしました。」が残ることがあります（自動で消えるため、受け入れています）。`closeAllToastsExcept` のために、`toast.ts` は出したトーストの id を集合として持ちます（Base UI の `toastManager` に、表示中の一覧を取る手段がないため）
+- ログイン状態を一度も確認できないまま取得に失敗した場合は、未ログインとして扱わず、再試行を出します（`_authed` の `errorComponent` と `SessionGate`）
 - 演出は、OS で動きを減らす設定の人には省略します。CSS は Tailwind の `motion-safe:` / `motion-reduce:`、JavaScript で動かすものは `src/client/lib/useReducedMotion.ts` を使います
 
 #### トースト
@@ -225,7 +234,7 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | `src/worker/` | Worker（API、ログイン）と Durable Object |
 | `src/client/` | React の画面 |
 | `src/client/routes/` | 画面の経路の定義 |
-| `src/client/screens/` | 画面（S-01〜S-11） |
+| `src/client/screens/` | 画面（S-01〜S-12） |
 | `src/client/components/` | 画面で共通の部品 |
 | `src/client/lib/` | 画面の hook などの共通処理 |
 | `public/` | そのまま配信する静的ファイル（`_headers`） |
@@ -284,9 +293,9 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 - 差し替えていない外部への通信は、本物の外部へ届かずに `500` で終わり、そのテストは失敗します（`test/support/worker/network.ts` の `onUnhandledFrame` と `test/support/worker/mock-network.ts`）。テストの終了後に起きた通信も止めます。本物の OpenAI をテストから呼ばないためです
 - OpenAI に送ったリクエストの本文は、MSW のハンドラーで取り出して検証できます。札の主の名前を送っていないこと、札の文を `<cards>` タグで囲んでいることは、この方法で確かめます
 - Worker のテストでログインした状態を作るときは、`test/support/worker/sign-in.ts` を使います（GitHub と Google の応答は MSW で差し替えます）
-- 画面のテストでは、`authClient` を `test/support/client/authClient.ts` の偽物に差し替えています（`test/support/client/setup.ts`）。ログイン中の表示は `logInAs()` で作ります
+- 画面のテストでは、`authClient` を `test/support/client/authClient.ts` の偽物に差し替えています（`test/support/client/setup.ts`）。ログイン中の表示は `logInAs()` で作ります。`getSession()` も、同じ状態を返す偽物です。失敗は `failGetSession()`（`error` が返る）と `rejectGetSession()`（例外）で作ります。保護対象の画面は、未ログインでは `/login` へ移るので、テストでは先に `logInAs()` を呼びます
 - トーストの確認は、`test/support/client/toast.ts` の `toastRegion()` と `findToast()` を使います。`Toaster` は `cleanup()` でアンマウントされ、購読者のいない `toastManager` は何も保持しないため、テストの終了時にトーストを消す処理は要りません。`Toast.Close` は `aria-hidden` のことがあるため、フォーカスする前は、ロールではなく文字（「閉じる」）で探します
-- E2E では、`page.evaluate` に関数ではなく式の文字列を渡します（`locator.evaluate` に文字列の関数を渡すと `undefined` が返ります）。E2E は GitHub と Google の本物のログインを通せないので、ログイン成功のトーストは、ユニットテストで確かめます（E2E は、未ログインで `login=success` を開いても出ないことまで）。ログイン中の画面を E2E で確かめるときは、`page.route` で `/api/auth/get-session` を差し替えます（`test/e2e/toast.spec.ts`）
+- E2E では、`page.evaluate` に関数ではなく式の文字列を渡します（`locator.evaluate` に文字列の関数を渡すと `undefined` が返ります）。E2E は GitHub と Google の本物のログインを通せないので、ログイン成功のトーストは、ユニットテストで確かめます（E2E は、未ログインで `login=success` を開いても出ないことまで）。ログイン中の画面を E2E で確かめるときは、`page.route` で `/api/auth/get-session` を差し替えます（`test/e2e/support/stubSession.ts`）。未ログインのトップ画面は `/login` になるので、トーストの E2E は `/login?error=…` のように、ログインが要らない経路を開きます
 - Markdown は Biome の対象外です（`docs/` は Claude Docs の写しのため）
 
 ## 秘匿性のルール（必須）

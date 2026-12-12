@@ -34,8 +34,13 @@ function change(next: SessionState) {
   }
 }
 
+async function currentSession() {
+  return { data: session.data, error: session.error };
+}
+
 export const authClient = {
   useSession: () => useSyncExternalStore(subscribe, () => session),
+  getSession: vi.fn(currentSession),
   signIn: {
     social: vi.fn(async (_options: object): Promise<Result> => ({ error: null })),
   },
@@ -59,8 +64,24 @@ export function failSessionCheck() {
   change({ ...loggedOut, error: { status: 500 } });
 }
 
+export function failGetSession() {
+  authClient.getSession.mockImplementation(async () => ({
+    data: null,
+    error: { status: 500 },
+  }));
+}
+
+export function rejectGetSession() {
+  authClient.getSession.mockImplementation(async () => {
+    throw new Error("network");
+  });
+}
+
 export function resetAuthClient() {
   session = loggedOut;
+  // mockReset は実装も消すので、既定の実装へ戻す
+  authClient.getSession.mockReset();
+  authClient.getSession.mockImplementation(currentSession);
   authClient.signIn.social.mockReset();
   authClient.signOut.mockReset();
   authClient.updateUser.mockReset();

@@ -264,6 +264,16 @@ describe("state を検証できないコールバック", () => {
     expect(await count("user")).toBe(0);
     expect(await count("session")).toBe(0);
   });
+
+  it("失敗の戻り先を決められないときは、/ ではなく /login へ戻す", async () => {
+    const started = await startSignIn("github");
+
+    const response = await callback("github", "forged-state", started.cookie);
+
+    expect(new URL(response.headers.get("Location") ?? "", "http://example.com").pathname).toBe(
+      "/login",
+    );
+  });
 });
 
 describe("外部のサイトからの操作", () => {

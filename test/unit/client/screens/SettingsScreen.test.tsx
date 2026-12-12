@@ -48,51 +48,12 @@ describe("設定", () => {
     expect(screen.getByRole("link", { name: "手札置き場へ" })).toHaveAttribute("href", "/");
   });
 
-  it("未ログインなら、ログインを選べ、入力欄は出さない", async () => {
-    await renderAt("/settings");
-
-    expect(screen.getByText("設定を変えるには、ログインしてください。")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /でログイン/ })).toHaveLength(2);
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-  });
-
-  it("ログインしたら、設定へ戻る", async () => {
-    await renderAt("/settings");
-
-    fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));
-
-    expect(authClient.signIn.social).toHaveBeenCalledWith({
-      provider: "github",
-      callbackURL: "/settings?login=success",
-      errorCallbackURL: "/settings",
-      newUserCallbackURL: "/settings?welcome=true&login=success",
-    });
-  });
-
-  it("ログインに失敗して戻ってきたら、そのことをトーストで伝える", async () => {
-    await renderAt("/settings?error=state_mismatch");
-
-    expect(await findToast(/ログインできませんでした/)).toBeInTheDocument();
-  });
-
-  it("ログインに失敗して戻ってきたら、トーストは残したまま、URL の error は消す", async () => {
-    const router = await renderAt("/settings?error=state_mismatch");
-
-    await waitFor(() => expect(router.state.location.searchStr).toBe(""));
-    expect(await findToast(/ログインできませんでした/)).toBeInTheDocument();
-  });
-
-  it("ログインに失敗して戻ってきても、本文（main の中）には失敗の表示を出さない", async () => {
-    await renderAt("/settings?error=state_mismatch");
-    await findToast(/ログインできませんでした/);
-
-    const main = within(screen.getByRole("main"));
-    expect(main.queryByText(/ログインできませんでした/)).not.toBeInTheDocument();
-    expect(main.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
   it("ログイン状態を確かめる間は、読み込み中と伝える", async () => {
     keepSessionPending();
+    authClient.getSession.mockResolvedValue({
+      data: { user: { id: "Taro", name: "Taro" } },
+      error: null,
+    });
 
     await renderAt("/settings");
 

@@ -1,26 +1,39 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+import { stubLoggedInSession } from "./support/stubSession.ts";
 
-const paths = [
-  "/",
-  "/pots/new",
+const publicPaths = [
+  "/login",
   "/join/example",
   "/pots/example",
   "/pots/example/register",
-  "/history",
-  "/history/example",
   "/unknown",
 ];
+const protectedPaths = ["/", "/pots/new", "/history", "/history/example", "/settings"];
 
 test.use({ viewport: { width: 360, height: 640 } });
 
-for (const path of paths) {
+async function expectNoHorizontalScroll(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.evaluate("document.fonts.ready.then(() => true)");
+
+  const scrollWidth = await page.evaluate("document.documentElement.scrollWidth");
+
+  expect(scrollWidth).toBeLessThanOrEqual(360);
+}
+
+for (const path of publicPaths) {
   test(`幅360px の ${path} で横スクロールが出ない`, async ({ page }) => {
-    await page.goto(path);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await page.evaluate("document.fonts.ready.then(() => true)");
+    await expectNoHorizontalScroll(page, path);
+  });
+}
 
-    const scrollWidth = await page.evaluate("document.documentElement.scrollWidth");
+// ログイン中で確かめるのは、未ログインでは /login へ移り、画面そのもののレイアウトを検査できないため
+for (const path of protectedPaths) {
+  test(`幅360px のログイン中の ${path} で横スクロールが出ない`, async ({ page }) => {
+    await stubLoggedInSession(page);
 
-    expect(scrollWidth).toBeLessThanOrEqual(360);
+    await expectNoHorizontalScroll(page, path);
+    await expect(page).toHaveURL(new RegExp(`${path === "/" ? "/$" : path}$`));
   });
 }

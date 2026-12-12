@@ -41,8 +41,8 @@ test("画面の JavaScript にもセキュリティヘッダーが付く", async
 
 test("すべてのフォントとロゴを、CSP に違反せず読み込める", async ({ page }) => {
   await collectCspViolations(page);
-  await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1, name: "手札置き場" })).toBeVisible();
+  await page.goto("/login");
+  await expect(page.getByRole("heading", { level: 1, name: "ログイン" })).toBeVisible();
 
   const families = await page.evaluate(`
     Promise.all(Array.from(document.fonts, (face) => face.load().catch(() => face)))
@@ -63,7 +63,7 @@ test("すべてのフォントとロゴを、CSP に違反せず読み込める"
 
 test("トーストを表示しても、CSP に違反せず、画面の右上に固定で表示される", async ({ page }) => {
   await collectCspViolations(page);
-  await page.goto("/?error=state_mismatch");
+  await page.goto("/login?error=state_mismatch");
   const region = page.getByRole("region", { name: "通知" });
 
   await expect(region.getByText("ログインできませんでした")).toBeVisible();

@@ -87,7 +87,7 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - GitHub と Google の API は呼ばないので、アクセストークン、更新用のトークン、ID トークンは保存しません（`databaseHooks.account` で `null` にします）。`encryptOAuthTokens` は、フックを通らない書き込みに備えて残しています
 - 表示名は `/api/auth/update-user` で変えます。この経路は `image` も受け付けるので、`hooks.before` で本文を `name` だけに限ります（Zod の `strictObject`）。この検査はセッションの確認より先に動くので、巨大な入力は、1文字ずつ数える前に長さで断ります。better-auth のほかの項目を変えられるようにするときも、この検査を通します
 - 表示名の制約（前後の空白を除いて1〜20コードポイント。改行、制御文字、見えない書式文字は不可。ただし、語や絵文字をつなぐ U+200C と U+200D は使える）は `src/shared/user-name.ts` にあり、Worker と画面の両方で使います。ユーザーを作るときは、ログイン先の名前を同じ制約に整えます（`databaseHooks.user.create.before`）。`/update-user` を通らない更新にも、`databaseHooks.user.update.before` で同じ整形をかけます。保存される表示名は常に制約内です
-- 新規ユーザーは、`signIn.social` の `newUserCallbackURL` で `/settings?welcome=true` へ移します（`LoginButtons`）。戻り先（`returnTo`）には戻らないので、招待 URL からのログインを作るとき（#8）に扱います
+- 新規ユーザーは、`signIn.social` の `newUserCallbackURL` で `/settings?welcome=true&login=success` へ移します（`LoginButtons`。`login=success` は、ログイン成功のトーストを出す目印です。「画面」の章を参照）。戻り先（`returnTo`）には戻らないので、招待 URL からのログインを作るとき（#8）に扱います
 - ログインはリダイレクト方式だけです。Google の ID トークンを直接送る方式（`disableIdTokenSignIn`）と、ログインの開始で `scopes` を指定する要求は拒否します
 - IP アドレスは `cf-connecting-ip` から取ります
 - **レート制限は、今は本番で効きません。** better-auth の既定は `NODE_ENV` が `production` のときだけ有効で、Worker では `NODE_ENV` を設定していないためです。方式は本番の準備（#20）で決めます
@@ -115,6 +115,7 @@ pnpm run db:generate
 | ルーター | TanStack Router（ファイルベース。`src/client/routes/`） |
 | API の結果 | TanStack Query（`QueryClientProvider` は `src/client/App.tsx`） |
 | ログイン状態 | better-auth の `authClient.useSession`（`src/client/lib/authClient.ts`）。TanStack Query には入れない |
+| トースト | Base UI の Toast（`@base-ui/react/toast`）。`Toaster`（`AppLayout` に1つ）と `src/client/lib/toast.ts` |
 | 鍋の状態 | サーバーがその人向けの全体を毎回送り、鍋の部屋の Context でそのまま置き換える。差分は送らない |
 | スタイル | Tailwind CSS v4。色とフォントは `src/client/styles.css` の `@theme`（色は仮） |
 | フォント | Fontsource の Dela Gothic One（`font-display`）と Zen Kaku Gothic New（本文）を自前で配信する。ログインのボタンだけは Google Sans（`font-login`）。外部から読み込まない |
@@ -141,11 +142,34 @@ pnpm run db:generate
 - 招待トークンは URL に残ります。参加の画面を作るときは、参加できたら `replace` で鍋の部屋へ移り、履歴に `/join/...` を残しません
 - ログインの戻り先（`returnTo`）は、認可の開始時に D1 の `verification` に平文で保存されます。参加の画面で `/join/<招待トークン>` を渡すときは、招待トークンが D1 に残る点を踏まえて決めます
 - ログインのボタンは、[Google のブランドガイドライン](https://developers.google.com/identity/branding-guidelines)の Light テーマに合わせています。「G」ロゴ（`public/google-g.png`）は公式素材から切り出したもので、色や形を変えません。ログイン中も表示します。GitHub のボタンは同じ見た目にして、[GitHub の公式素材](https://brand.github.com/foundations/logo)の黒いマーク（`public/github-mark.svg`）を、色も形も変えずに付けます（改変しないため、このファイルは Biome の対象から外しています）
-- 検索パラメーターは、経路の `validateSearch` で型を決め、画面では `getRouteApi` で読みます。ログイン失敗の `?error=` は、読んだら URL から消します（`useLoginError`）
+- 検索パラメーターは、経路の `validateSearch` で型を決め、画面では `getRouteApi` で読みます。ログインの結果を伝える `?error=` と `?login=success` は、ルート（`__root.tsx`）の `validateSearch` で受け、`AppLayout` の hook（`useLoginResultToast`）が読んでトーストを出し、読んだらすぐ URL から消します（ほかのパラメーターは残します）。`error`、`error_description`、`login` は、1回の `navigate` でまとめて消します。別々に消すと、後の変更が先の変更を上書きして、片方が URL に残るためです。この `navigate` は `hash: true` で、URL の `#` 以降を保ちます（省くと、ルーターが `#` 以降を捨てます）。`error` と `error_description` は、ルート（`__root.tsx`）が全経路で受けて URL から消すので、ほかの経路の検索パラメーターに、同じ名前を使いません
+- ログイン成功の目印 `login=success` は、`LoginButtons` が `callbackURL`（成功の戻り先）と `newUserCallbackURL` にだけ付けます（`errorCallbackURL` には付けません）。戻り先に `#` があるときは、目印を `#` の前に付けます。OAuth の移動でページが読み直され、メモリ上のトーストは消えるため、URL で渡します。`useLoginResultToast` は、セッションの確認が終わるまで待ち（確認に失敗している間も待ちます。未ログインと同じに扱うと、ログインできているのに目印を捨てるため。`SessionGate` が出す再試行で取得できたら、そのとき処理します）、ログイン中のときだけ「ログインしました。」を出します。未ログインなら、何も出さずに目印だけ捨てます（URL を手で組み立てても出ません）。`success` 以外の値は `validateSearch` で捨てます
+- `?error=` は、better-auth が付ける `error_description` と一緒に URL から消します。ルーターは `?error=123`、`?error=true`、`?error=null` を数値、真偽値、null として読み、`?error={"a":1}` はオブジェクトとして読みます。`validateSearch` は、文字列のときだけその値を、文字列でなければ空文字を通し（`error_description` も同じ）、どの値でもログインの失敗として扱います。`String()` にしないのは、オブジェクトでは例外を投げて、画面全体が「エラーが起きました」になり、URL に残るので再読み込みしても直らないためです。ログイン中は、`?error=` が付いていてもトーストを出さず、URL からだけ消します（偽の URL でログインの失敗を見せないため）。未ログインで出したログイン失敗のトーストは、別のタブでのログインなどでログイン中になったら閉じます（ほかのトーストは閉じません）。`?error=` と `login=success` が同時にあるときは、失敗だけを出します
 - 画面の描画に失敗すると「エラーが起きました」が出ます（`router.ts` の `defaultErrorComponent`）
-- ログアウトでは `QueryClient` のキャッシュを消します（`UserMenu`。前のユーザーの札が表示されないように）。別のタブでのログインや期限切れでユーザーが変わった場合は、`useResetCacheOnUserChange`（`AppLayout`）が取り直します
+- ログアウトでは `QueryClient` のキャッシュとトーストを消してから、「ログアウトしました。」を出します（`UserMenu`。前のユーザーの札やメッセージが残らないように）。ユーザーが変わった場合は、`useResetCacheOnUserChange`（`AppLayout`）が、データを取り直し、トーストを消します。別のユーザーに変わったときは全部、未ログインに変わったとき（ログアウトや期限切れ）は「ログアウトしました。」の成功のトースト以外を消します（`closeAllToastsExcept`）。以前は `UserMenu` が立てる合図の ref で「消さない」を伝えていましたが、ログアウトの直後に出た別のトーストが残るため、やめました。未ログインからログイン中への変化では、何も消しません。ログアウトの直後に、再ログインと期限切れが約6秒以内に続くと、前の「ログアウトしました。」が残ることがあります（自動で消えるため、受け入れています）。`closeAllToastsExcept` のために、`toast.ts` は出したトーストの id を集合として持ちます（Base UI の `toastManager` に、表示中の一覧を取る手段がないため）
 - ログイン状態を一度も確認できないまま取得に失敗した場合は、未ログインとして扱わず、再試行を出します（`StashScreen`）
 - 演出は、OS で動きを減らす設定の人には省略します。CSS は Tailwind の `motion-safe:` / `motion-reduce:`、JavaScript で動かすものは `src/client/lib/useReducedMotion.ts` を使います
+
+#### トースト
+
+画面の右上に出す短いメッセージです。表示場所は `AppLayout` の `Toaster` に1つだけ置き、`useToast()`（`src/client/lib/toast.ts`）の `success` / `info` / `error` で出します。
+
+| 種類 | 読み上げ | 消えるとき |
+| --- | --- | --- |
+| `success`、`info` | `role="status"` 相当（polite） | 約6秒で自動で消える |
+| `error` | `role="alert"` 相当（`priority: "high"`） | 閉じるまで消えない（`timeout: 0`） |
+
+- いま出しているもの: 設定の「保存しました。」、ログイン成功、ログアウト成功、ログインの失敗（`?error=`、ログインを始められなかったとき）、ログアウトの失敗。`info` は用意しているだけで、まだ使っていません
+- 文言は画面側の固定の日本語だけにします。サーバーのエラー本文や、`?error=` の値そのものは出しません（`src/client/lib/loginErrorMessage.ts`）
+- トーストにしないものは、画面内に残します。入力欄に紐づく検証エラー、保存失敗、ログインが切れました、`?welcome=true` の案内文、`SessionGate` の確認中と確認失敗です。トーストは画面を移動しても残るため、その画面の入力や状態に紐づく内容は、トーストにしません
+- 位置は `fixed` で、ヘッダー（約56px）の下（`top-14`）、右寄せ、幅は最大 `max-w-sm` です。狭い画面では左右に余白を残した幅になります。上端に付けないのは、狭い画面でヘッダーのユーザー名とログアウトを覆うためです。ヘッダーは `flex-wrap` にせず1行に固定します（長い表示名は省略します）。2行に折り返すとヘッダーの高さが変わり、固定位置のトーストが重なるためです。幅 360px で、全角20文字の表示名でも重ならないことを、E2E で確かめています
+- 同じ種類と文言のトーストは、1つにまとめます（`id` を種類と文言から作ります）。表示中に同じトーストを出し直すと、`toast.ts` が先に `close` してから `add` します。同じ `id` の `add` だけでは、Base UI が中身と消えるまでの時間だけを更新し、要素の作り直し、並び順、出現の演出、上限の再計算が行われないためです。同じ `id` は React の `key` も同じで、要素が使い回されるので、出すたびに変わる `data.shownCount` を `key` に足しています。これで、出し直したものは新しい要素として一番下に並び、上限を超えて隠れていたものも見えるようになり、成功のトーストは出し直した時点から約6秒たつまで消えません
+- 上限は3つです。超えた分は隠れて待ち、前のものが閉じると現れます。ただし、隠れている間も、自動で消えるまでの時間は進みます（Base UI が `limited` に関係なくタイマーを張るため）。エラーは消えないので、エラーが3つ残った状態で成功を出すと、4つ目は一度も見えずに消えます。同時に3つ以上残るのは、限られた場合だけなので、受け入れています。新しいものが下に並びます（Base UI は新しいものを先頭に持つので、並べ替えています）
+- 動きを減らす設定の人には、出入りの透明度の変化を省略します（`motion-safe:`）
+- Base UI の Toast は、`Toaster`（購読する側）がない間の `add` を捨てます。今は `Toaster` が `AppLayout` の子なので届きます。`Toaster` を `AppLayout` の外へ移すときは、先に出したメッセージが落ちないかを確かめます
+- Base UI の Toast の閉じるボタンは、ビューポートにホバーもフォーカスもないとき `aria-hidden` です。キーボードでは、Tab でトースト本体、閉じるボタンの順に移って、Enter で閉じます。F6 は、領域へ移る近道です。閉じるボタンの見た目の文字は「閉じる」で、名前（`aria-label`）は「<メッセージ>を閉じる」です（複数出ているとき、読み上げで見分けるため）。種類だけが違う同じ文言のトーストは、名前が同じになります。出し直しで `close` を呼ぶので、閉じるボタンにフォーカスがあるときに同じメッセージを出し直すと、フォーカスが移ります
+- 外部への通信や `<style>` の実行時の注入はなく、CSP に違反しません（preview の E2E で確かめています）
+- 画面の中で `role="alert"` を探すテストは、トーストの領域（`region`「通知」）と混ざらないように、`within(screen.getByRole("main"))` で範囲を絞ります
 
 #### セキュリティヘッダー
 
@@ -261,6 +285,8 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 - OpenAI に送ったリクエストの本文は、MSW のハンドラーで取り出して検証できます。札の主の名前を送っていないこと、札の文を `<cards>` タグで囲んでいることは、この方法で確かめます
 - Worker のテストでログインした状態を作るときは、`test/support/worker/sign-in.ts` を使います（GitHub と Google の応答は MSW で差し替えます）
 - 画面のテストでは、`authClient` を `test/support/client/authClient.ts` の偽物に差し替えています（`test/support/client/setup.ts`）。ログイン中の表示は `logInAs()` で作ります
+- トーストの確認は、`test/support/client/toast.ts` の `toastRegion()` と `findToast()` を使います。`Toaster` は `cleanup()` でアンマウントされ、購読者のいない `toastManager` は何も保持しないため、テストの終了時にトーストを消す処理は要りません。`Toast.Close` は `aria-hidden` のことがあるため、フォーカスする前は、ロールではなく文字（「閉じる」）で探します
+- E2E では、`page.evaluate` に関数ではなく式の文字列を渡します（`locator.evaluate` に文字列の関数を渡すと `undefined` が返ります）。E2E は GitHub と Google の本物のログインを通せないので、ログイン成功のトーストは、ユニットテストで確かめます（E2E は、未ログインで `login=success` を開いても出ないことまで）。ログイン中の画面を E2E で確かめるときは、`page.route` で `/api/auth/get-session` を差し替えます（`test/e2e/toast.spec.ts`）
 - Markdown は Biome の対象外です（`docs/` は Claude Docs の写しのため）
 
 ## 秘匿性のルール（必須）

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 const securityHeaders = {
   "content-security-policy":
@@ -9,6 +9,15 @@ const securityHeaders = {
   "cross-origin-opener-policy": "same-origin",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
 };
+
+async function collectCspViolations(page: Page) {
+  await page.addInitScript(`
+    window.violations = [];
+    document.addEventListener("securitypolicyviolation", (event) => {
+      window.violations.push(event.violatedDirective + " " + event.blockedURI.slice(0, 40));
+    });
+  `);
+}
 
 for (const path of ["/", "/pots/example", "/join/example"]) {
   test(`${path} の HTML にセキュリティヘッダーが付く`, async ({ request }) => {
@@ -31,12 +40,7 @@ test("画面の JavaScript にもセキュリティヘッダーが付く", async
 });
 
 test("すべてのフォントとロゴを、CSP に違反せず読み込める", async ({ page }) => {
-  await page.addInitScript(`
-    window.violations = [];
-    document.addEventListener("securitypolicyviolation", (event) => {
-      window.violations.push(event.violatedDirective + " " + event.blockedURI.slice(0, 40));
-    });
-  `);
+  await collectCspViolations(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: "手札置き場" })).toBeVisible();
 
@@ -57,8 +61,85 @@ test("すべてのフォントとロゴを、CSP に違反せず読み込める"
   ]);
 });
 
+test("トーストを表示しても、CSP に違反せず、画面の右上に固定で表示される", async ({ page }) => {
+  await collectCspViolations(page);
+  await page.goto("/?error=state_mismatch");
+  const region = page.getByRole("region", { name: "通知" });
+
+  await expect(region.getByText("ログインできませんでした")).toBeVisible();
+
+  const position = await page.evaluate(
+    `getComputedStyle(document.querySelector('[aria-label="通知"]')).position`,
+  );
+  const box = await region.boundingBox();
+  const viewportWidth = page.viewportSize()?.width ?? 0;
+  const viewportHeight = page.viewportSize()?.height ?? 0;
+  expect(await page.evaluate("window.violations")).toEqual([]);
+  expect(position).toBe("fixed");
+  expect(box?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(viewportHeight / 4);
+  expect(viewportWidth - ((box?.x ?? 0) + (box?.width ?? 0))).toBeLessThanOrEqual(32);
+  expect(box?.x ?? 0).toBeGreaterThan(viewportWidth / 2);
+});
+
 test("API をブラウザで直接開くと、画面ではなく API が応答する", async ({ page }) => {
   const response = await page.goto("/api/health");
 
   expect(await response?.json()).toEqual({ ok: true });
+});
+
+// 本物のログインを経由しないのは、OAuth の認可画面へ通信せずに、ログイン中の画面を作るため。
+// test/e2e/toast.spec.ts と別の設定・別のディレクトリなので、import せずに必要な分だけ写している
+async function mockLoggedInSession(page: Page) {
+  const now = new Date().toISOString();
+  await page.route(/\/api\/auth\/get-session/, (route) =>
+    route.fulfill({
+      json: {
+        session: {
+          id: "e2e-session-id",
+          token: "e2e-session-token",
+          userId: "e2e-user-id",
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+          createdAt: now,
+          updatedAt: now,
+          ipAddress: null,
+          userAgent: null,
+        },
+        user: {
+          id: "e2e-user-id",
+          name: "テストユーザー",
+          email: "e2e-user@example.com",
+          emailVerified: true,
+          image: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    }),
+  );
+}
+
+test("成功のトーストを表示しても、CSP に違反しない", async ({ page }) => {
+  await collectCspViolations(page);
+  await mockLoggedInSession(page);
+  await page.goto("/?login=success");
+  const region = page.getByRole("region", { name: "通知" });
+
+  await expect(region.getByText("ログインしました。")).toBeVisible();
+
+  expect(await page.evaluate("window.violations")).toEqual([]);
+});
+
+test("成功のトーストが自動で消えたあとも、CSP に違反しない", async ({ page }) => {
+  // 時計を進めるのは、6秒の自動で消える時間を実時間で待たないため
+  await page.clock.install();
+  await collectCspViolations(page);
+  await mockLoggedInSession(page);
+  await page.goto("/?login=success");
+  const region = page.getByRole("region", { name: "通知" });
+  await expect(region.getByText("ログインしました。")).toBeVisible();
+
+  await page.clock.runFor(7000);
+
+  await expect(region.getByText("ログインしました。")).toBeHidden();
+  expect(await page.evaluate("window.violations")).toEqual([]);
 });

@@ -1,12 +1,12 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { type SyntheticEvent, useCallback, useState } from "react";
+import { type SyntheticEvent, useState } from "react";
 import { maxUserNameLength, parseUserName, type UserNameError } from "../../shared/user-name.ts";
 import { LoginButtons } from "../components/LoginButtons.tsx";
 import { Screen } from "../components/Screen.tsx";
 import { SessionGate } from "../components/SessionGate.tsx";
 import { Spinner } from "../components/Spinner.tsx";
 import { authClient } from "../lib/authClient.ts";
-import { useLoginError } from "../lib/useLoginError.ts";
+import { useToast } from "../lib/toast.ts";
 
 const route = getRouteApi("/settings");
 
@@ -21,12 +21,11 @@ function UserNameForm({ currentName }: { currentName: string }) {
   const [name, setName] = useState(currentName);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const toast = useToast();
 
   async function save(event: SyntheticEvent) {
     event.preventDefault();
     setError(undefined);
-    setSaved(false);
     const parsed = parseUserName(name);
     if ("error" in parsed) {
       setError(inputErrors[parsed.error]);
@@ -50,7 +49,7 @@ function UserNameForm({ currentName }: { currentName: string }) {
       return;
     }
     setName(parsed.name);
-    setSaved(true);
+    toast.success("保存しました。");
   }
 
   return (
@@ -64,14 +63,10 @@ function UserNameForm({ currentName }: { currentName: string }) {
           className="mt-1 block w-full rounded border border-ink/40 bg-white px-3 py-2"
           value={name}
           readOnly={saving}
-          onChange={(event) => {
-            setName(event.target.value);
-            setSaved(false);
-          }}
+          onChange={(event) => setName(event.target.value)}
         />
       </label>
       {error !== undefined && <p role="alert">{error}</p>}
-      {saved && <p role="status">保存しました。</p>}
       <button
         type="submit"
         className="flex items-center gap-2 rounded border border-ink px-4 py-2 disabled:opacity-60"
@@ -85,14 +80,7 @@ function UserNameForm({ currentName }: { currentName: string }) {
 }
 
 export function SettingsScreen() {
-  const { welcome, error } = route.useSearch();
-  const { data: user } = authClient.useSession();
-  const navigate = route.useNavigate();
-  const clearError = useCallback(
-    () => navigate({ to: ".", search: welcome ? { welcome } : {}, replace: true }),
-    [navigate, welcome],
-  );
-  const loginError = useLoginError(error, clearError, Boolean(user));
+  const { welcome } = route.useSearch();
 
   return (
     <Screen title="設定">
@@ -109,7 +97,7 @@ export function SettingsScreen() {
           ) : (
             <>
               <p className="mt-4">設定を変えるには、ログインしてください。</p>
-              <LoginButtons returnTo="/settings" errorCode={loginError} />
+              <LoginButtons returnTo="/settings" />
             </>
           )
         }

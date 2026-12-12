@@ -7,7 +7,8 @@ import {
   logInAs,
   refetchSession,
 } from "@test/client/authClient.ts";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { findToast } from "@test/client/toast.ts";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { App } from "@/client/App.tsx";
 import { createAppRouter } from "@/client/router.ts";
@@ -74,39 +75,51 @@ describe("手札置き場", () => {
 
     expect(authClient.signIn.social).toHaveBeenCalledWith({
       provider: "github",
-      callbackURL: "/",
+      callbackURL: "/?login=success",
       errorCallbackURL: "/",
-      newUserCallbackURL: "/settings?welcome=true",
+      newUserCallbackURL: "/settings?welcome=true&login=success",
     });
   });
 
-  it("失敗して戻ってきたら、そのことを伝える", async () => {
+  it("失敗して戻ってきたら、そのことをトーストで伝える", async () => {
     await renderAt("/?error=state_mismatch");
 
-    expect(screen.getByRole("alert")).toHaveTextContent("ログインできませんでした");
-    expect(screen.getByRole("alert")).not.toHaveTextContent("state_mismatch");
+    const toast = await findToast(/ログインできませんでした/);
+    expect(toast).not.toHaveTextContent("state_mismatch");
   });
 
-  it("同じメールが別の方法で登録されていたら、前回の方法を促す", async () => {
+  it("同じメールが別の方法で登録されていたら、前回の方法を促すトーストを出す", async () => {
     await renderAt("/?error=account_not_linked");
 
-    expect(screen.getByRole("alert")).toHaveTextContent("前回と同じ方法でログインしてください");
+    expect(await findToast(/前回と同じ方法でログインしてください/)).toBeInTheDocument();
   });
 
-  it("失敗の表示は残したまま、URL の error は消す", async () => {
+  it("トーストは残したまま、URL の error は消す", async () => {
     const router = await renderAt("/?error=state_mismatch");
 
     await waitFor(() => expect(router.state.location.searchStr).toBe(""));
-    expect(screen.getByRole("alert")).toHaveTextContent("ログインできませんでした");
+    expect(await findToast(/ログインできませんでした/)).toBeInTheDocument();
   });
 
-  it("ログインしたあとにログアウトしても、前の失敗は表示しない", async () => {
+  it("ログインしたあとにログアウトしても、前の失敗のトーストは表示しない", async () => {
     await renderAt("/?error=state_mismatch");
+    await findToast(/ログインできませんでした/);
 
     act(() => logInAs("Taro"));
     act(() => finishSessionCheckLoggedOut());
 
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText(/ログインできませんでした/)).not.toBeInTheDocument(),
+    );
+  });
+
+  it("ログインのボタンの近く（main の中）には、ログイン失敗の表示を出さない", async () => {
+    await renderAt("/?error=state_mismatch");
+    await findToast(/ログインできませんでした/);
+
+    const main = within(screen.getByRole("main"));
+    expect(main.queryByRole("alert")).not.toBeInTheDocument();
+    expect(main.queryByText(/ログインできませんでした/)).not.toBeInTheDocument();
   });
 
   it("ログイン状態を確かめられなければ、未ログインとして扱わず、そのことを伝える", async () => {
@@ -114,7 +127,9 @@ describe("手札置き場", () => {
 
     await renderAt("/");
 
-    expect(screen.getByRole("alert")).toHaveTextContent("ログイン状態を確認できませんでした");
+    expect(within(screen.getByRole("main")).getByRole("alert")).toHaveTextContent(
+      "ログイン状態を確認できませんでした",
+    );
     expect(loginButtons()).toEqual([]);
   });
 

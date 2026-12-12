@@ -45,7 +45,9 @@ for (const { name, id, authorizeUrl } of providers) {
     // state の Cookie が届かなければ、access_denied ではなく state_mismatch になる
     expect((await callback).headers().location).toContain("error=access_denied");
     await expect(page).toHaveURL(`${baseURL}/`);
-    await expect(page.getByRole("alert")).toContainText("ログインできませんでした");
+    await expect(page.getByRole("region", { name: "通知" })).toContainText(
+      "ログインできませんでした",
+    );
     await expect(page.getByRole("button", { name: `${name} でログイン` })).toBeVisible();
   });
 }
@@ -53,6 +55,8 @@ for (const { name, id, authorizeUrl } of providers) {
 test("身に覚えのないコールバックを開いても、ログインされない", async ({ page }) => {
   await page.goto("/api/auth/callback/github?code=forged&state=forged");
 
-  await expect(page.getByRole("alert")).toContainText("ログインできませんでした");
+  await expect(page.getByRole("region", { name: "通知" })).toContainText(
+    "ログインできませんでした",
+  );
   await expect(page.getByRole("button", { name: "ログアウト" })).toHaveCount(0);
 });

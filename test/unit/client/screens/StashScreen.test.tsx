@@ -76,6 +76,7 @@ describe("手札置き場", () => {
       provider: "github",
       callbackURL: "/",
       errorCallbackURL: "/",
+      newUserCallbackURL: "/settings?welcome=true",
     });
   });
 

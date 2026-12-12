@@ -9,7 +9,7 @@
 | ファイル | 内容 |
 | --- | --- |
 | [docs/requirements.md](docs/requirements.md) | 要件定義書の全文（ルール、機能 F-01〜F-19、AI 生成の仕様、画面、データモデル、非機能要件、技術構成） |
-| [docs/screen-flow.md](docs/screen-flow.md) | 画面遷移図（S-01〜S-10） |
+| [docs/screen-flow.md](docs/screen-flow.md) | 画面遷移図（S-01〜S-11） |
 | [docs/er-diagram.md](docs/er-diagram.md) | ER 図（15種類のデータと保存先） |
 
 `docs/` は Claude Docs の要件定義書の写しです。食い違ったら Claude Docs が正です。
@@ -50,7 +50,7 @@
 | API のルーティング | Hono（`src/worker/app.ts`） |
 | DB へのアクセス | Drizzle ORM。D1 と鍋の Durable Object の SQLite の両方で使う |
 | ログイン | better-auth で GitHub・Google の OAuth を Workers 上に実装（外部の認証サービスは使わない） |
-| 入力の検証 | Zod（まだ入れていない。API で入力を最初に受け取るときに足す） |
+| 入力の検証 | Zod（今は `/api/auth/update-user` の本文だけ。画面のバンドルには入れない） |
 | AI | OpenAI API の小型モデルを、鍋の Durable Object から呼ぶ |
 
 - Rails・Ruby、Next.js、Vercel、Supabase は使いません。常駐サーバーも持ちません
@@ -79,12 +79,15 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 
 ログインは better-auth です。設定は `src/worker/auth/auth.ts` にあります。公式の使い方に沿い、better-auth にない動きは独自に実装しません。要件のために必要になったら、先に相談します。
 
-- `/api/auth/*` は `auth.handler` にそのまま渡します。使わない経路は `disabledPaths` で閉じています。閉じる経路を列挙する方式なので、better-auth を上げるときは、経路が増えていないかを確かめます。パスにトークンを含む `/reset-password/:token` は閉じられません（パスワード認証は無効です）
+- `/api/auth/*` は `auth.handler` にそのまま渡します。使わない経路は `disabledPaths` で閉じています。閉じる経路を列挙する方式なので、better-auth を上げるときは、経路が増えていないかと、`/update-user` の経路名と、`hooks.before` が返した本文の反映のされ方が変わっていないかを確かめます（`image` を拒否するテストが検出します）。パスにトークンを含む `/reset-password/:token` は閉じられません（パスワード認証は無効です）
 - ログインが必要な API には、`src/worker/auth/require-user.ts` の `requireUser` を付け、ユーザーの ID を `c.get("userId")` で受け取ります。ここではセッションを延長しません
 - セッションは D1 に置きます。期限は7日で、画面が `get-session` を呼ぶと延びます。使い続けられるセッションは期限が切れません。ほかの端末のログインを切る機能は作りません（#28）。セッショントークンは D1 にそのまま保存されます（Cookie は署名付き）
 - ユーザーの統合は better-auth の既定のままです。後からログインする方式と登録済みのユーザーの両方でメールアドレスが確認済みで一致すれば、同じユーザーになります。確認済みのメールが再利用された場合（退職した会社のアドレスなど）に、別の人が同じユーザーに入れるリスクは受け入れています
 - メールアドレスが未確認のログインでは、ユーザーを作りません（`databaseHooks.user.create.before`）。画面には、ほかの失敗と同じ「ログインできませんでした」が出ます
 - GitHub と Google の API は呼ばないので、アクセストークン、更新用のトークン、ID トークンは保存しません（`databaseHooks.account` で `null` にします）。`encryptOAuthTokens` は、フックを通らない書き込みに備えて残しています
+- 表示名は `/api/auth/update-user` で変えます。この経路は `image` も受け付けるので、`hooks.before` で本文を `name` だけに限ります（Zod の `strictObject`）。この検査はセッションの確認より先に動くので、巨大な入力は、1文字ずつ数える前に長さで断ります。better-auth のほかの項目を変えられるようにするときも、この検査を通します
+- 表示名の制約（前後の空白を除いて1〜20コードポイント。改行、制御文字、見えない書式文字は不可。ただし、語や絵文字をつなぐ U+200C と U+200D は使える）は `src/shared/user-name.ts` にあり、Worker と画面の両方で使います。ユーザーを作るときは、ログイン先の名前を同じ制約に整えます（`databaseHooks.user.create.before`）。`/update-user` を通らない更新にも、`databaseHooks.user.update.before` で同じ整形をかけます。保存される表示名は常に制約内です
+- 新規ユーザーは、`signIn.social` の `newUserCallbackURL` で `/settings?welcome=true` へ移します（`LoginButtons`）。戻り先（`returnTo`）には戻らないので、招待 URL からのログインを作るとき（#8）に扱います
 - ログインはリダイレクト方式だけです。Google の ID トークンを直接送る方式（`disableIdTokenSignIn`）と、ログインの開始で `scopes` を指定する要求は拒否します
 - IP アドレスは `cf-connecting-ip` から取ります
 - **レート制限は、今は本番で効きません。** better-auth の既定は `NODE_ENV` が `production` のときだけ有効で、Worker では `NODE_ENV` を設定していないためです。方式は本番の準備（#20）で決めます
@@ -125,8 +128,11 @@ pnpm run db:generate
 | S-08 登録の案内 | `/pots/$potId/register` |
 | S-09 履歴 | `/history` |
 | S-10 鍋の記録 | `/history/$recordId` |
+| S-11 設定 | `/settings` |
 
 - `src/client/routes/` には経路の定義だけを置き、画面は `src/client/screens/` に置きます
+- ログインが必要な画面は、`SessionGate` でログイン状態の確認中と確認失敗の表示を出します。S-11 は未ログインでもログインのボタンを出します
+- S-11 はヘッダーの名前から開きます。鍋の部屋から開くと部屋を離れるので、鍋との接続を作るときに扱いを決めます（#8）
 - `src/client/routeTree.gen.ts` は自動生成で、Git に入れます。手で書き換えません。経路を足したり消したりしたら、`pnpm run dev` か `pnpm run build` で生成し直してから `typecheck` します
 - S-08 を鍋の部屋の子の経路にしているのは、鍋が閉じる前に登録する必要があるためです。鍋との接続は、親の経路 `pots.$potId.tsx` で持ちます
 - `PotRoom` は今、経路から `waiting` を固定で受け取ります。サーバーの鍋の状態との対応付けは、鍋の状態を実装するときに決めます
@@ -135,7 +141,7 @@ pnpm run db:generate
 - 招待トークンは URL に残ります。参加の画面を作るときは、参加できたら `replace` で鍋の部屋へ移り、履歴に `/join/...` を残しません
 - ログインの戻り先（`returnTo`）は、認可の開始時に D1 の `verification` に平文で保存されます。参加の画面で `/join/<招待トークン>` を渡すときは、招待トークンが D1 に残る点を踏まえて決めます
 - ログインのボタンは、[Google のブランドガイドライン](https://developers.google.com/identity/branding-guidelines)の Light テーマに合わせています。「G」ロゴ（`public/google-g.png`）は公式素材から切り出したもので、色や形を変えません。ログイン中も表示します。GitHub のボタンは同じ見た目にして、[GitHub の公式素材](https://brand.github.com/foundations/logo)の黒いマーク（`public/github-mark.svg`）を、色も形も変えずに付けます（改変しないため、このファイルは Biome の対象から外しています）
-- 検索パラメーターは、経路の `validateSearch` で型を決め、画面では `getRouteApi` で読みます。ログイン失敗の `?error=` は、読んだら URL から消します
+- 検索パラメーターは、経路の `validateSearch` で型を決め、画面では `getRouteApi` で読みます。ログイン失敗の `?error=` は、読んだら URL から消します（`useLoginError`）
 - 画面の描画に失敗すると「エラーが起きました」が出ます（`router.ts` の `defaultErrorComponent`）
 - ログアウトでは `QueryClient` のキャッシュを消します（`UserMenu`。前のユーザーの札が表示されないように）。別のタブでのログインや期限切れでユーザーが変わった場合は、`useResetCacheOnUserChange`（`AppLayout`）が取り直します
 - ログイン状態を一度も確認できないまま取得に失敗した場合は、未ログインとして扱わず、再試行を出します（`StashScreen`）
@@ -195,21 +201,20 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | `src/worker/` | Worker（API、ログイン）と Durable Object |
 | `src/client/` | React の画面 |
 | `src/client/routes/` | 画面の経路の定義 |
-| `src/client/screens/` | 画面（S-01〜S-10） |
+| `src/client/screens/` | 画面（S-01〜S-11） |
 | `src/client/components/` | 画面で共通の部品 |
 | `src/client/lib/` | 画面の hook などの共通処理 |
 | `public/` | そのまま配信する静的ファイル（`_headers`） |
 | `src/worker/auth/` | ログインの設定と、ログインを必須にするミドルウェア |
 | `src/worker/db/` | D1 のスキーマ |
 | `src/worker/pot/` | 鍋の Durable Object のスキーマとマイグレーション |
+| `src/shared/` | Worker と画面で共有するコード（表示名の制約） |
 | `migrations/` | D1 のマイグレーション |
 | `scripts/` | 開発用の Node スクリプト（ローカル用の D1 の UUID と、ローカルへのマイグレーションの適用） |
-| `test/unit/worker/`、`test/unit/client/` | Vitest のテスト |
+| `test/unit/worker/`、`test/unit/client/`、`test/unit/shared/` | Vitest のテスト |
 | `test/support/worker/`、`test/support/client/` | Vitest のセットアップと、テストで共通の処理 |
 | `test/e2e/` | Playwright の E2E テスト（開発サーバー） |
 | `test/e2e-preview/` | build した画面を preview で確かめる E2E テスト |
-
-Worker と画面で共有する型が必要になったら `src/shared/` を作ります。
 
 ## 開発コマンド
 
@@ -244,6 +249,7 @@ Worker と画面で共有する型が必要になったら `src/shared/` を作�
 | E2E | Playwright（Chromium） | `test/e2e/*.spec.ts` | 複数の参加者で鍋を遊ぶ流れ。今はローカルだけで実行する |
 | E2E（preview） | Playwright（Chromium） | `test/e2e-preview/*.spec.ts` | build しないと確かめられないこと（`_headers`、CSP） |
 
+- `test/unit/shared/` は、Worker のプロジェクト（workerd）で実行します
 - テストは実装と分けて `test/` に置きます。`test/unit/worker/` と `test/unit/client/` は、`src/worker/` と `src/client/` と同じ階層とファイル名にします（例: `src/worker/auth/auth.ts` のテストは `test/unit/worker/auth/auth.test.ts`）。特定のファイルではなく紐付けや設定を確かめるテストは、確かめる対象を名前にします（例: `d1-binding.test.ts`）
 - テストからは、`src/` を `@/`、`test/support/` を `@test/` で読み込みます。定義は `tsconfig.base.json` の `paths` と `vitest.config.ts` の `resolve.alias` の2か所にあるので、変えるときは両方を直します
 - `src/` のコードでは、このエイリアスを使いません。`vite.config.ts` に定義していないので、開発サーバーで読み込みに失敗します（`typecheck` と build は通るため、気づきにくい）

@@ -48,7 +48,12 @@ export function LoginButtons({ returnTo, errorCode }: Props) {
     setMovingTo(provider);
     // 戻り値の error だけを見ないのは、通信できないと例外になり、ボタンが押せないまま残るため
     const started = await authClient.signIn
-      .social({ provider, callbackURL: returnTo, errorCallbackURL: returnTo })
+      .social({
+        provider,
+        callbackURL: returnTo,
+        errorCallbackURL: returnTo,
+        newUserCallbackURL: "/settings?welcome=true",
+      })
       .then(
         ({ error }) => !error,
         () => false,

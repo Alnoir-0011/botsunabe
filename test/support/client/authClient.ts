@@ -40,6 +40,7 @@ export const authClient = {
     social: vi.fn(async (_options: object): Promise<Result> => ({ error: null })),
   },
   signOut: vi.fn(async (): Promise<Result> => ({ error: null })),
+  updateUser: vi.fn(async (_body: object): Promise<Result> => ({ error: null })),
 };
 
 export function logInAs(name: string) {
@@ -62,5 +63,6 @@ export function resetAuthClient() {
   session = loggedOut;
   authClient.signIn.social.mockReset();
   authClient.signOut.mockReset();
+  authClient.updateUser.mockReset();
   refetchSession.mockReset();
 }

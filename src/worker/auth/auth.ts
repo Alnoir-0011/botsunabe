@@ -3,6 +3,8 @@ import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { drizzle } from "drizzle-orm/d1";
+import * as z from "zod";
+import { parseUserName, sanitizeUserName } from "../../shared/user-name.ts";
 import * as schema from "../db/schema.ts";
 import { toLogEntry } from "../error-handler.ts";
 
@@ -44,10 +46,23 @@ const unusedPaths = [
   "/sign-up/email",
   "/unlink-account",
   "/update-session",
-  "/update-user",
   "/verify-email",
   "/verify-password",
 ];
+
+// strictObject にするのは、/update-user が name のほかに image（アイコン画像の URL）も受け付けるため。
+// z.object で余分なキーを落とすだけにしないのは、フックが返した本文は元の本文にマージされ、
+// 落としたはずの image が残るため
+const updateUserBody = z.strictObject({
+  name: z.string().transform((input, ctx) => {
+    const parsed = parseUserName(input);
+    if ("error" in parsed) {
+      ctx.issues.push({ code: "custom", message: parsed.error, input });
+      return z.NEVER;
+    }
+    return parsed.name;
+  }),
+});
 
 // このアプリは GitHub や Google の API を呼ばないので、漏れて困るトークンを持たない
 const noTokens = {
@@ -74,8 +89,28 @@ export const auth = betterAuth({
   // トークンは保存しないが指定を残すのは、フックを通らない書き込みがあっても平文にしないため
   account: { encryptOAuthTokens: true },
   databaseHooks: {
-    // 未確認のメールで作らせないのは、そのアドレスの持ち主が後からログインできなくなるため
-    user: { create: { before: async (user) => user.emailVerified } },
+    user: {
+      create: {
+        before: async (user) => {
+          // 未確認のメールで作らせないのは、そのアドレスの持ち主が後からログインできなくなるため
+          if (!user.emailVerified) {
+            return false;
+          }
+          // 制約に合わない名前を拒否しないのは、本人が直す前にログインできなくなるため
+          return { data: { ...user, name: sanitizeUserName(user.name ?? "") } };
+        },
+      },
+      update: {
+        // /update-user のフックだけにしないのは、ログイン時の上書きなど、その経路を通らない更新でも
+        // 制約外の名前を保存させないため
+        before: async (data) => {
+          if (data.name === undefined) {
+            return;
+          }
+          return { data: { ...data, name: sanitizeUserName(data.name) } };
+        },
+      },
+    },
     account: {
       create: { before: async () => ({ data: noTokens }) },
       update: { before: async () => ({ data: noTokens }) },
@@ -85,6 +120,14 @@ export const auth = betterAuth({
     before: createAuthMiddleware(async (ctx) => {
       if (ctx.path === "/sign-in/social" && ctx.body?.scopes) {
         throw new APIError("BAD_REQUEST");
+      }
+      // databaseHooks で確かめないのは、アカウントの紐付けなどの更新でも呼ばれ、要求の余分なキーも見えないため
+      if (ctx.path === "/update-user") {
+        const body = updateUserBody.safeParse(ctx.body);
+        if (!body.success) {
+          throw new APIError("BAD_REQUEST");
+        }
+        return { context: { ...ctx, body: body.data } };
       }
     }),
   },

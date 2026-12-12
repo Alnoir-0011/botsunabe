@@ -16,6 +16,7 @@ describe("LoginButtons", () => {
       provider,
       callbackURL: "/join/example",
       errorCallbackURL: "/join/example",
+      newUserCallbackURL: "/settings?welcome=true",
     });
   });
 

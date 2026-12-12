@@ -81,6 +81,124 @@ describe("表示名", () => {
 
     expect((await getSession(cookie))?.user.name).toBe("taro-login");
   });
+
+  it.each<Provider>(["github", "google"])(
+    "%s の名前が制約に合わなければ、整えて登録する",
+    async (provider) => {
+      const { cookie } = await signIn(provider, { name: `  Ta\nro${"a".repeat(30)}  ` });
+
+      expect((await getSession(cookie))?.user.name).toBe(`Taro${"a".repeat(16)}`);
+    },
+  );
+
+  it("新規ユーザーだけを、指定した別の画面へ送る", async () => {
+    const options = { newUserCallbackURL: "/settings?welcome=true" };
+
+    const first = await signIn("github", {}, {}, options);
+    const second = await signIn("github", {}, {}, options);
+
+    expect(first.response.headers.get("Location")).toBe("/settings?welcome=true");
+    expect(second.response.headers.get("Location")).toBe("/");
+  });
+});
+
+describe("表示名の変更", () => {
+  const updateUser = (body: object, cookie: string, headers: Record<string, string> = {}) =>
+    postJson("/api/auth/update-user", body, { Cookie: cookie, ...headers });
+
+  async function users() {
+    const { results } = await env.DB.prepare("SELECT name, image FROM user ORDER BY email").all<{
+      name: string;
+      image: string | null;
+    }>();
+    return results;
+  }
+
+  it("自分の表示名を、前後の空白を除いて変える", async () => {
+    const { cookie } = await signIn("github");
+
+    const response = await updateUser({ name: "  没鍋 太郎  " }, cookie);
+
+    expect(response.status).toBe(200);
+    expect((await getSession(cookie))?.user.name).toBe("没鍋 太郎");
+  });
+
+  it("ほかのユーザーの表示名は変わらない", async () => {
+    await signIn("github", { id: "1", name: "Hanako", email: "hanako@example.com" });
+    const { cookie } = await signIn("github", { id: "2", email: "taro@example.com" });
+
+    await updateUser({ name: "Jiro" }, cookie);
+
+    expect((await users()).map((user) => user.name)).toEqual(["Hanako", "Jiro"]);
+  });
+
+  it("未ログインでは変えられない", async () => {
+    await signIn("github");
+
+    const response = await updateUser({ name: "Jiro" }, "");
+
+    expect(response.status).toBe(401);
+    expect((await users())[0]?.name).toBe("Taro");
+  });
+
+  it("別のオリジンからは変えられない", async () => {
+    const { cookie } = await signIn("github");
+
+    const response = await updateUser({ name: "Jiro" }, cookie, {
+      Origin: "https://evil.example",
+    });
+
+    expect(response.status).toBe(403);
+    expect((await users())[0]?.name).toBe("Taro");
+  });
+
+  it.each([
+    ["空白だけ", { name: "   " }],
+    ["改行を含む", { name: "Ji\nro" }],
+    ["長すぎる", { name: "a".repeat(21) }],
+    ["数値", { name: 1 }],
+    ["null", { name: null }],
+    ["名前がない", {}],
+    ["100万文字", { name: "a".repeat(1_000_000) }],
+    ["アイコン画像の指定", { image: "https://evil.example/a.png" }],
+    ["名前とアイコン画像の指定", { name: "Jiro", image: "https://evil.example/a.png" }],
+    ["ユーザーの指定", { name: "Jiro", id: "other" }],
+  ])("%sの変更は拒否し、何も変えない", async (_case, body) => {
+    const { cookie } = await signIn("github");
+
+    const response = await updateUser(body, cookie);
+
+    expect(response.status).toBe(400);
+    expect(await users()).toEqual([{ name: "Taro", image: null }]);
+  });
+
+  it("ほかの経路で名前が書き込まれても、制約に整える", async () => {
+    const { cookie } = await signIn("github");
+    const { user } = (await getSession(cookie)) ?? { user: undefined };
+    const { internalAdapter } = await auth.$context;
+
+    await internalAdapter.updateUser(user?.id ?? "", { name: "  Ji\nro  " });
+
+    expect((await users())[0]?.name).toBe("Jiro");
+  });
+
+  it("次にログインしても、GitHub の名前に戻らない", async () => {
+    const first = await signIn("github");
+    await updateUser({ name: "Jiro" }, first.cookie);
+
+    const second = await signIn("github");
+
+    expect((await getSession(second.cookie))?.user.name).toBe("Jiro");
+  });
+
+  it("別の方法のログインが加わっても、その名前にならない", async () => {
+    const github = await signIn("github", { id: "100" });
+    await updateUser({ name: "Jiro" }, github.cookie);
+
+    const google = await signIn("google", { id: "200", name: "Taro Google" });
+
+    expect((await getSession(google.cookie))?.user.name).toBe("Jiro");
+  });
 });
 
 describe("同じメールのログイン", () => {
@@ -307,7 +425,6 @@ const closedPaths: [string, string][] = [
   ["POST", "/sign-up/email"],
   ["POST", "/unlink-account"],
   ["POST", "/update-session"],
-  ["POST", "/update-user"],
   ["GET", "/verify-email"],
   ["POST", "/verify-password"],
 ];
@@ -326,6 +443,7 @@ describe("使わない認証の経路", () => {
       "/reset-password/:token",
       "/sign-in/social",
       "/sign-out",
+      "/update-user",
     ]);
   });
 

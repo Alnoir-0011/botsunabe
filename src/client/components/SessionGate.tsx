@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { authClient } from "../lib/authClient.ts";
+import { SessionCheckFailed } from "./SessionCheckFailed.tsx";
 import { Spinner } from "./Spinner.tsx";
 
 type Session = ReturnType<typeof authClient.useSession>["data"];
@@ -25,14 +26,7 @@ export function SessionGate({ children }: { children: (session: Session) => Reac
     );
   }
   if (checkFailed) {
-    return (
-      <div className="mt-4 space-y-3">
-        <p role="alert">ログイン状態を確認できませんでした。</p>
-        <button type="button" className="underline" onClick={() => refetch()}>
-          もう一度確認する
-        </button>
-      </div>
-    );
+    return <SessionCheckFailed onRetry={() => refetch()} />;
   }
   return children(session);
 }

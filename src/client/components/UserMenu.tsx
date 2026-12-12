@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/authClient.ts";
 import { closeAllToasts, loggedOutMessage, useToast } from "../lib/toast.ts";
@@ -7,6 +7,10 @@ import { closeAllToasts, loggedOutMessage, useToast } from "../lib/toast.ts";
 export function UserMenu() {
   const { data: session } = authClient.useSession();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const onProtectedScreen = useRouterState({
+    select: (state) => state.matches.some((match) => match.routeId === "/_authed"),
+  });
   const toast = useToast();
   const [leaving, setLeaving] = useState(false);
 
@@ -33,6 +37,11 @@ export function UserMenu() {
     queryClient.clear();
     closeAllToasts();
     toast.success(loggedOutMessage);
+    // 戻り先を付けずに移すのは、共用の端末で次にログインする人を、前の人が見ていた画面へ移さないため。
+    // 期限切れなどで未ログインに変わったときの移動は useResetCacheOnUserChange が担い、そちらは戻り先を付ける
+    if (onProtectedScreen) {
+      navigate({ to: "/login", replace: true });
+    }
   }
 
   return (

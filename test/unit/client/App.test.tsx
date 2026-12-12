@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { logInAs } from "@test/client/authClient.ts";
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/client/App.tsx";
 import { createAppRouter } from "@/client/router.ts";
 
@@ -10,6 +11,10 @@ function renderAt(path: string) {
 }
 
 describe("App", () => {
+  beforeEach(() => {
+    logInAs("Taro");
+  });
+
   it.each([
     ["/", "手札置き場"],
     ["/pots/new", "没鍋を開く"],

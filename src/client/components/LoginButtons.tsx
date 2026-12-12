@@ -25,6 +25,10 @@ function withLoginSuccess(path: string) {
   return `${body}${body.includes("?") ? "&" : "?"}login=success${fragment}`;
 }
 
+function toLoginErrorPath(returnTo: string) {
+  return returnTo === "/" ? "/login" : `/login?returnTo=${encodeURIComponent(returnTo)}`;
+}
+
 type Props = {
   returnTo: string;
 };
@@ -51,7 +55,7 @@ export function LoginButtons({ returnTo }: Props) {
       .social({
         provider,
         callbackURL: withLoginSuccess(returnTo),
-        errorCallbackURL: returnTo,
+        errorCallbackURL: toLoginErrorPath(returnTo),
         newUserCallbackURL: withLoginSuccess("/settings?welcome=true"),
       })
       .then(

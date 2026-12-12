@@ -139,7 +139,8 @@ export const auth = betterAuth({
   },
   disabledPaths: unusedPaths,
   onAPIError: {
-    errorURL: "/",
+    // /login にするのは、/ は未ログインだと /login へ移り、そのときに error が消えて、失敗が伝わらないため
+    errorURL: "/login",
     // better-auth に処理させないのは、内部のルーターがエラーの全体（クエリのパラメーターを含む）を
     // ログに出すため。想定外のエラーは Hono の handleError まで投げる
     throw: true,

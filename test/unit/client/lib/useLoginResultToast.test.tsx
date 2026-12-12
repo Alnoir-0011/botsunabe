@@ -17,6 +17,7 @@ const genericMessage = "ログインできませんでした。もう一度お�
 const notLinkedMessage =
   "このメールアドレスは、別の方法で登録されています。前回と同じ方法でログインしてください。";
 
+// 未ログインの確認に保護対象の経路（/ や /settings）を使わないのは、/login へ移り、検索パラメーターが変わるため
 async function renderAt(path: string) {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
   render(<App router={router} />);
@@ -40,46 +41,46 @@ async function settleLoggedInAsTaro() {
 describe("ログイン失敗（?error=）", () => {
   describe("ログイン失敗のトースト", () => {
     it("失敗して戻ってきたら、そのことをトーストで伝える", async () => {
-      await renderAt("/?error=state_mismatch");
+      await renderAt("/join/example?error=state_mismatch");
 
       expect(await findToast(genericMessage)).toBeInTheDocument();
     });
 
     it("同じメールが別の方法で登録されていたら、前回の方法を促すトーストを出す", async () => {
-      await renderAt("/?error=account_not_linked");
+      await renderAt("/join/example?error=account_not_linked");
 
       expect(await findToast(notLinkedMessage)).toBeInTheDocument();
     });
 
     it("エラーのコードは、画面に出さない", async () => {
-      await renderAt("/?error=state_mismatch");
+      await renderAt("/join/example?error=state_mismatch");
       await findToast(genericMessage);
 
       expect(document.body).not.toHaveTextContent("state_mismatch");
     });
 
-    it("手札置き場以外の経路でも、トーストで伝える", async () => {
-      await renderAt("/history?error=state_mismatch");
+    it("参加の画面以外の経路（鍋の部屋）でも、トーストで伝える", async () => {
+      await renderAt("/pots/example?error=state_mismatch");
 
       expect(await findToast(genericMessage)).toBeInTheDocument();
     });
 
     it("トーストを出したら、履歴を残さずに URL の error を消す", async () => {
-      const router = await renderAt("/history?error=state_mismatch");
+      const router = await renderAt("/join/example?error=state_mismatch");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
       expect(router.history.length).toBe(1);
     });
 
     it("トーストを出したら、error だけを消して、ほかの検索パラメーターは残す", async () => {
-      const router = await renderAt("/settings?welcome=true&error=state_mismatch");
+      const router = await renderAt("/join/example?welcome=true&error=state_mismatch");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe("?welcome=true"));
       expect(await findToast(genericMessage)).toBeInTheDocument();
     });
 
     it("URL の error を消したあとも、トーストは残す", async () => {
-      const router = await renderAt("/?error=state_mismatch");
+      const router = await renderAt("/join/example?error=state_mismatch");
       await findToast(genericMessage);
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
@@ -88,17 +89,17 @@ describe("ログイン失敗（?error=）", () => {
     });
 
     it("別の画面へ移動しても、トーストは残す", async () => {
-      const router = await renderAt("/?error=state_mismatch");
+      const router = await renderAt("/join/example?error=state_mismatch");
       await findToast(genericMessage);
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
 
-      await act(() => router.navigate({ to: "/settings" }));
+      await act(() => router.navigate({ to: "/pots/$potId", params: { potId: "example" } }));
 
       expect(await findToast(genericMessage)).toBeInTheDocument();
     });
 
     it("同じエラーでもう一度戻ってきても、トーストは1つのまま", async () => {
-      const router = await renderAt("/?error=state_mismatch");
+      const router = await renderAt("/join/example?error=state_mismatch");
       await findToast(genericMessage);
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
       const resolved = new Promise<void>((resolve) => {
@@ -108,7 +109,7 @@ describe("ログイン失敗（?error=）", () => {
         });
       });
 
-      act(() => router.history.push("/?error=state_mismatch"));
+      act(() => router.history.push("/join/example?error=state_mismatch"));
       await resolved;
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
 
@@ -116,7 +117,7 @@ describe("ログイン失敗（?error=）", () => {
     });
 
     it("ログイン中になったら、トーストを閉じる", async () => {
-      await renderAt("/?error=state_mismatch");
+      await renderAt("/join/example?error=state_mismatch");
       await findToast(genericMessage);
 
       act(() => logInAs("Taro"));
@@ -125,7 +126,7 @@ describe("ログイン失敗（?error=）", () => {
     });
 
     it("error がなければ、トーストを出さない", async () => {
-      await renderAt("/history");
+      await renderAt("/join/example");
       await letLateEffectsRun();
 
       expect(screen.queryByText(genericMessage)).not.toBeInTheDocument();
@@ -136,19 +137,19 @@ describe("ログイン失敗（?error=）", () => {
 
   describe("ログイン失敗の error が数値・真偽値・null に読める値のとき", () => {
     it.each(["123", "true", "null"])("?error=%s でも、失敗のトーストを出す", async (value) => {
-      await renderAt(`/?error=${value}`);
+      await renderAt(`/join/example?error=${value}`);
 
       expect(await findToast(genericMessage)).toBeInTheDocument();
     });
 
     it.each(["123", "true", "null"])("?error=%s でも、URL の error を消す", async (value) => {
-      const router = await renderAt(`/?error=${value}`);
+      const router = await renderAt(`/join/example?error=${value}`);
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
     });
 
     it("?error=123 でも、ほかの検索パラメーターは残す", async () => {
-      const router = await renderAt("/settings?welcome=true&error=123");
+      const router = await renderAt("/join/example?welcome=true&error=123");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe("?welcome=true"));
     });
@@ -157,15 +158,15 @@ describe("ログイン失敗（?error=）", () => {
   describe("ログイン失敗の error と error_description が、オブジェクトや配列に読める値のとき", () => {
     const errorScreenTitle = "エラーが起きました";
     const crafted = [
-      ["error がオブジェクト", `/?error=${encodeURIComponent('{"toString":1}')}`],
-      ["error が配列", `/?error=${encodeURIComponent('[{"toString":0}]')}`],
+      ["error がオブジェクト", `/join/example?error=${encodeURIComponent('{"toString":1}')}`],
+      ["error が配列", `/join/example?error=${encodeURIComponent('[{"toString":0}]')}`],
       [
         "error_description が配列",
-        `/?error=state_mismatch&error_description=${encodeURIComponent('[{"toString":0}]')}`,
+        `/join/example?error=state_mismatch&error_description=${encodeURIComponent('[{"toString":0}]')}`,
       ],
       [
         "error_description がオブジェクト",
-        `/?error=state_mismatch&error_description=${encodeURIComponent('{"toString":1}')}`,
+        `/join/example?error=state_mismatch&error_description=${encodeURIComponent('{"toString":1}')}`,
       ],
     ] as const;
 
@@ -191,25 +192,25 @@ describe("ログイン失敗（?error=）", () => {
 
   describe("ログイン失敗の error_description", () => {
     it("error と一緒に URL から消す", async () => {
-      const router = await renderAt("/?error=access_denied&error_description=xxx");
+      const router = await renderAt("/join/example?error=access_denied&error_description=xxx");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
     });
 
     it("数値に読める値でも、URL から消す", async () => {
-      const router = await renderAt("/?error=access_denied&error_description=123");
+      const router = await renderAt("/join/example?error=access_denied&error_description=123");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
     });
 
     it("ほかの検索パラメーターは残す", async () => {
-      const router = await renderAt("/settings?welcome=true&error=x&error_description=y");
+      const router = await renderAt("/join/example?welcome=true&error=x&error_description=y");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe("?welcome=true"));
     });
 
     it("消したあとも、失敗のトーストは出す", async () => {
-      await renderAt("/?error=access_denied&error_description=xxx");
+      await renderAt("/join/example?error=access_denied&error_description=xxx");
 
       expect(await findToast(genericMessage)).toBeInTheDocument();
     });
@@ -313,7 +314,7 @@ describe("ログイン失敗（?error=）", () => {
     it("確認が済むまで、失敗のトーストを出さない", async () => {
       keepSessionPending();
 
-      await renderAt("/?error=state_mismatch");
+      await renderAt("/join/example?error=state_mismatch");
       await letLateEffectsRun();
 
       expect(screen.queryByText(genericMessage)).not.toBeInTheDocument();
@@ -321,7 +322,7 @@ describe("ログイン失敗（?error=）", () => {
 
     it("あとでログインと分かったら、失敗のトーストを出さない", async () => {
       keepSessionPending();
-      const router = await renderAt("/?error=state_mismatch");
+      const router = await renderAt("/join/example?error=state_mismatch");
 
       act(() => logInAs("Taro"));
 
@@ -331,7 +332,7 @@ describe("ログイン失敗（?error=）", () => {
 
     it("あとでログインと分かったら、URL の error と error_description を消す", async () => {
       keepSessionPending();
-      const router = await renderAt("/?error=access_denied&error_description=xxx");
+      const router = await renderAt("/join/example?error=access_denied&error_description=xxx");
 
       act(() => logInAs("Taro"));
 
@@ -340,7 +341,7 @@ describe("ログイン失敗（?error=）", () => {
 
     it("あとで未ログインと分かったら、失敗のトーストを出す", async () => {
       keepSessionPending();
-      await renderAt("/?error=state_mismatch");
+      await renderAt("/join/example?error=state_mismatch");
 
       act(() => finishSessionCheckLoggedOut());
 
@@ -349,7 +350,7 @@ describe("ログイン失敗（?error=）", () => {
 
     it("あとで未ログインと分かったら、URL の error と error_description を消す", async () => {
       keepSessionPending();
-      const router = await renderAt("/?error=access_denied&error_description=xxx");
+      const router = await renderAt("/join/example?error=access_denied&error_description=xxx");
 
       act(() => finishSessionCheckLoggedOut());
 
@@ -359,7 +360,7 @@ describe("ログイン失敗（?error=）", () => {
 
   describe("未ログインで出した失敗のトーストと、あとからのログイン", () => {
     it("別のタブなどでログイン中になったら、失敗のトーストを閉じる", async () => {
-      await renderAt("/?error=access_denied&error_description=xxx");
+      await renderAt("/join/example?error=access_denied&error_description=xxx");
       await findToast(genericMessage);
 
       act(() => logInAs("Taro"));
@@ -368,7 +369,7 @@ describe("ログイン失敗（?error=）", () => {
     });
 
     it("そのとき出ていたほかのトーストは、閉じない", async () => {
-      await renderAt("/?error=state_mismatch");
+      await renderAt("/join/example?error=state_mismatch");
       await findToast(genericMessage);
       act(() => {
         toastManager.add({
@@ -389,7 +390,7 @@ describe("ログイン失敗（?error=）", () => {
 
   describe("error と login=success が同時にあるとき", () => {
     it("未ログインなら、失敗のトーストだけを出す", async () => {
-      const router = await renderAt("/?error=state_mismatch&login=success");
+      const router = await renderAt("/join/example?error=state_mismatch&login=success");
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
 
       expect(await findToast(genericMessage)).toBeInTheDocument();
@@ -411,7 +412,7 @@ describe("ログイン失敗（?error=）", () => {
     ])("%sでも、error と login の両方を URL から消す", async (_state, setUp) => {
       setUp();
 
-      const router = await renderAt("/?error=state_mismatch&login=success");
+      const router = await renderAt("/join/example?error=state_mismatch&login=success");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
     });
@@ -425,7 +426,7 @@ describe("ログイン失敗（?error=）", () => {
         setUp();
 
         const router = await renderAt(
-          "/settings?welcome=true&error=x&error_description=y&login=success",
+          "/join/example?welcome=true&error=x&error_description=y&login=success",
         );
 
         await waitFor(() => expect(router.state.location.searchStr).toBe("?welcome=true"));
@@ -433,7 +434,7 @@ describe("ログイン失敗（?error=）", () => {
     );
 
     it("URL を消しても、履歴を残さない", async () => {
-      const router = await renderAt("/?error=state_mismatch&login=success");
+      const router = await renderAt("/join/example?error=state_mismatch&login=success");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
       expect(router.history.length).toBe(1);
@@ -441,7 +442,7 @@ describe("ログイン失敗（?error=）", () => {
 
     it("セッションの確認中に開き、あとでログインと分かったら、どちらのトーストも出さずに URL から消す", async () => {
       keepSessionPending();
-      const router = await renderAt("/?error=state_mismatch&login=success");
+      const router = await renderAt("/join/example?error=state_mismatch&login=success");
 
       act(() => logInAs("Taro"));
 
@@ -452,7 +453,7 @@ describe("ログイン失敗（?error=）", () => {
 
     it("セッションの確認中に開き、あとで未ログインと分かったら、失敗のトーストだけを出して URL から消す", async () => {
       keepSessionPending();
-      const router = await renderAt("/?error=state_mismatch&login=success");
+      const router = await renderAt("/join/example?error=state_mismatch&login=success");
 
       act(() => finishSessionCheckLoggedOut());
 
@@ -483,21 +484,21 @@ describe("ログイン成功（login=success）", () => {
     });
 
     it("未ログインでセッションの確認が済んでいたら、トーストを出さない", async () => {
-      const router = await renderAt("/?login=success");
+      const router = await renderAt("/join/example?login=success");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
       expect(screen.queryByText(successMessage)).not.toBeInTheDocument();
     });
 
     it("未ログインでセッションの確認が済んでいたら、URL の login を消す", async () => {
-      const router = await renderAt("/history?login=success");
+      const router = await renderAt("/pots/example?login=success");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
     });
 
     it("セッションの確認中に開き、あとでログインと分かったら、成功のトーストを出す", async () => {
       keepSessionPending();
-      await renderAt("/?login=success");
+      await renderAt("/join/example?login=success");
 
       act(() => logInAs("Taro"));
 
@@ -506,7 +507,7 @@ describe("ログイン成功（login=success）", () => {
 
     it("セッションの確認中に開き、あとでログインと分かったら、URL の login を消す", async () => {
       keepSessionPending();
-      const router = await renderAt("/?login=success");
+      const router = await renderAt("/join/example?login=success");
 
       act(() => logInAs("Taro"));
 
@@ -515,7 +516,7 @@ describe("ログイン成功（login=success）", () => {
 
     it("セッションの確認中に開き、あとで未ログインと分かったら、トーストを出さない", async () => {
       keepSessionPending();
-      const router = await renderAt("/?login=success");
+      const router = await renderAt("/join/example?login=success");
 
       act(() => finishSessionCheckLoggedOut());
 
@@ -525,7 +526,7 @@ describe("ログイン成功（login=success）", () => {
 
     it("セッションの確認中に開き、あとで未ログインと分かったら、URL の login を消す", async () => {
       keepSessionPending();
-      const router = await renderAt("/history?login=success");
+      const router = await renderAt("/pots/example?login=success");
 
       act(() => finishSessionCheckLoggedOut());
 
@@ -533,7 +534,7 @@ describe("ログイン成功（login=success）", () => {
     });
 
     it("目印を捨てたあとに、あとからログインしても、トーストを出さない", async () => {
-      const router = await renderAt("/?login=success");
+      const router = await renderAt("/join/example?login=success");
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
 
       act(() => logInAs("Taro"));
@@ -619,36 +620,29 @@ describe("ログイン成功（login=success）", () => {
 });
 
 describe("セッションの取得に失敗しているとき", () => {
-  const sessionCheckFailedMessage = "ログイン状態を確認できませんでした。";
-
-  async function settleWhileSessionCheckFailed() {
-    await screen.findByText(sessionCheckFailedMessage);
-    await letLateEffectsRun();
-  }
-
   describe("login=success で開いたとき", () => {
     it("成功のトーストを出さない", async () => {
       failSessionCheck();
-      await renderAt("/?login=success");
+      await renderAt("/join/example?login=success");
 
-      await settleWhileSessionCheckFailed();
+      await letLateEffectsRun();
 
       expect(screen.queryByText(successMessage)).not.toBeInTheDocument();
     });
 
     it("URL の login を消さない", async () => {
       failSessionCheck();
-      const router = await renderAt("/?login=success");
+      const router = await renderAt("/join/example?login=success");
 
-      await settleWhileSessionCheckFailed();
+      await letLateEffectsRun();
 
       expect(router.state.location.searchStr).toBe("?login=success");
     });
 
     it("あとで再取得に成功してログイン中になったら、成功のトーストを出す", async () => {
       failSessionCheck();
-      await renderAt("/?login=success");
-      await settleWhileSessionCheckFailed();
+      await renderAt("/join/example?login=success");
+      await letLateEffectsRun();
 
       act(() => logInAs("Taro"));
 
@@ -657,8 +651,8 @@ describe("セッションの取得に失敗しているとき", () => {
 
     it("あとで再取得に成功してログイン中になったら、URL の login を消す", async () => {
       failSessionCheck();
-      const router = await renderAt("/?login=success");
-      await settleWhileSessionCheckFailed();
+      const router = await renderAt("/join/example?login=success");
+      await letLateEffectsRun();
 
       act(() => logInAs("Taro"));
 
@@ -669,35 +663,35 @@ describe("セッションの取得に失敗しているとき", () => {
   describe("error つきで開いたとき", () => {
     it("失敗のトーストを出さない", async () => {
       failSessionCheck();
-      await renderAt("/?error=state_mismatch");
+      await renderAt("/join/example?error=state_mismatch");
 
-      await settleWhileSessionCheckFailed();
+      await letLateEffectsRun();
 
       expect(screen.queryByText(genericMessage)).not.toBeInTheDocument();
     });
 
     it("URL の error を消さない", async () => {
       failSessionCheck();
-      const router = await renderAt("/?error=state_mismatch");
+      const router = await renderAt("/join/example?error=state_mismatch");
 
-      await settleWhileSessionCheckFailed();
+      await letLateEffectsRun();
 
       expect(router.state.location.searchStr).toBe("?error=state_mismatch");
     });
 
     it("URL の error_description を消さない", async () => {
       failSessionCheck();
-      const router = await renderAt("/?error=access_denied&error_description=xxx");
+      const router = await renderAt("/join/example?error=access_denied&error_description=xxx");
 
-      await settleWhileSessionCheckFailed();
+      await letLateEffectsRun();
 
       expect(router.state.location.searchStr).toBe("?error=access_denied&error_description=xxx");
     });
 
     it("あとで再取得に成功して未ログインと分かったら、失敗のトーストを出す", async () => {
       failSessionCheck();
-      await renderAt("/?error=state_mismatch");
-      await settleWhileSessionCheckFailed();
+      await renderAt("/join/example?error=state_mismatch");
+      await letLateEffectsRun();
 
       act(() => finishSessionCheckLoggedOut());
 
@@ -706,8 +700,8 @@ describe("セッションの取得に失敗しているとき", () => {
 
     it("あとで再取得に成功して未ログインと分かったら、URL の error を消す", async () => {
       failSessionCheck();
-      const router = await renderAt("/?error=state_mismatch");
-      await settleWhileSessionCheckFailed();
+      const router = await renderAt("/join/example?error=state_mismatch");
+      await letLateEffectsRun();
 
       act(() => finishSessionCheckLoggedOut());
 
@@ -716,8 +710,8 @@ describe("セッションの取得に失敗しているとき", () => {
 
     it("あとで再取得に成功してログイン中と分かったら、失敗のトーストを出さずに URL から消す", async () => {
       failSessionCheck();
-      const router = await renderAt("/?error=state_mismatch");
-      await settleWhileSessionCheckFailed();
+      const router = await renderAt("/join/example?error=state_mismatch");
+      await letLateEffectsRun();
 
       act(() => logInAs("Taro"));
 
@@ -768,23 +762,23 @@ describe("URL にフラグメント（#）があるとき", () => {
 
   describe("ログイン失敗（?error=）", () => {
     it("失敗のトーストを出す", async () => {
-      await renderAt("/?error=state_mismatch#x");
+      await renderAt("/join/example?error=state_mismatch#x");
 
       expect(await findToast(genericMessage)).toBeInTheDocument();
     });
 
     it("URL の error を消しても、フラグメントは残す", async () => {
-      const router = await renderAt("/?error=state_mismatch#x");
+      const router = await renderAt("/join/example?error=state_mismatch#x");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
-      expect(router.state.location.href).toBe("/#x");
+      expect(router.state.location.href).toBe("/join/example#x");
     });
 
     it("error_description も消して、フラグメントは残す", async () => {
-      const router = await renderAt("/?error=access_denied&error_description=xxx#x");
+      const router = await renderAt("/join/example?error=access_denied&error_description=xxx#x");
 
       await waitFor(() => expect(router.state.location.searchStr).toBe(""));
-      expect(router.state.location.href).toBe("/#x");
+      expect(router.state.location.href).toBe("/join/example#x");
     });
 
     it("ログイン中に開いても、URL の error を消してフラグメントは残す", async () => {

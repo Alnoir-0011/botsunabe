@@ -17,7 +17,7 @@ describe("LoginButtons", () => {
     expect(authClient.signIn.social).toHaveBeenCalledWith({
       provider,
       callbackURL: "/join/example?login=success",
-      errorCallbackURL: "/join/example",
+      errorCallbackURL: "/login?returnTo=%2Fjoin%2Fexample",
       newUserCallbackURL: "/settings?welcome=true&login=success",
     });
   });
@@ -30,17 +30,30 @@ describe("LoginButtons", () => {
     expect(authClient.signIn.social).toHaveBeenCalledWith({
       provider: "github",
       callbackURL: "/a?b=1&login=success",
-      errorCallbackURL: "/a?b=1",
+      errorCallbackURL: "/login?returnTo=%2Fa%3Fb%3D1",
+      newUserCallbackURL: "/settings?welcome=true&login=success",
+    });
+  });
+
+  it("戻り先が「/」のときは、失敗の戻り先に returnTo を付けず、/login にする", () => {
+    render(<LoginButtons returnTo="/" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));
+
+    expect(authClient.signIn.social).toHaveBeenCalledWith({
+      provider: "github",
+      callbackURL: "/?login=success",
+      errorCallbackURL: "/login",
       newUserCallbackURL: "/settings?welcome=true&login=success",
     });
   });
 
   it.each([
-    ["/a#x", "/a?login=success#x"],
-    ["/a?b=1#x", "/a?b=1&login=success#x"],
+    ["/a#x", "/a?login=success#x", "/login?returnTo=%2Fa%23x"],
+    ["/a?b=1#x", "/a?b=1&login=success#x", "/login?returnTo=%2Fa%3Fb%3D1%23x"],
   ])(
     "戻り先「%s」にフラグメントがあるときは、ログイン成功の目印をフラグメントの前に付ける",
-    (returnTo, callbackURL) => {
+    (returnTo, callbackURL, errorCallbackURL) => {
       render(<LoginButtons returnTo={returnTo} />);
 
       fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));
@@ -48,7 +61,7 @@ describe("LoginButtons", () => {
       expect(authClient.signIn.social).toHaveBeenCalledWith({
         provider: "github",
         callbackURL,
-        errorCallbackURL: returnTo,
+        errorCallbackURL,
         newUserCallbackURL: "/settings?welcome=true&login=success",
       });
     },

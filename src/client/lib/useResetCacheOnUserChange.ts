@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { authClient } from "./authClient.ts";
 import { closeAllToasts, closeAllToastsExcept, loggedOutMessage } from "./toast.ts";
@@ -7,6 +8,7 @@ import { closeAllToasts, closeAllToastsExcept, loggedOutMessage } from "./toast.
 export function useResetCacheOnUserChange() {
   const { data: session } = authClient.useSession();
   const queryClient = useQueryClient();
+  const router = useRouter();
   const userId = session?.user.id;
   const previousUserId = useRef(userId);
 
@@ -18,10 +20,12 @@ export function useResetCacheOnUserChange() {
       // 別のユーザーへ変わるときに残さないのは、前のユーザーのログアウトの通知が、次のユーザーの画面に残るため
       if (userId === undefined) {
         closeAllToastsExcept("success", loggedOutMessage);
+        // beforeLoad は移動のときにしか動かないため、開いたままの保護対象の画面を /login へ移すには、自分で動かし直す
+        router.invalidate();
       } else {
         closeAllToasts();
       }
     }
     previousUserId.current = userId;
-  }, [userId, queryClient]);
+  }, [userId, queryClient, router]);
 }

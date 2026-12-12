@@ -6,7 +6,9 @@
   },
   "include": [
     "src/worker",
+    "src/shared",
     "test/unit/worker",
+    "test/unit/shared",
     "test/support/worker",
     ".cloudflare/types/index.d.ts"
   ]

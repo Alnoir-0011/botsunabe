@@ -76,8 +76,12 @@ export function postJson(path: string, body: object, headers: Record<string, str
   });
 }
 
-export async function startSignIn(provider: Provider) {
-  const response = await postJson("/api/auth/sign-in/social", { provider, callbackURL: "/" });
+export async function startSignIn(provider: Provider, options: object = {}) {
+  const response = await postJson("/api/auth/sign-in/social", {
+    provider,
+    callbackURL: "/",
+    ...options,
+  });
   const { url } = await response.json<{ url: string }>();
   return {
     url: new URL(url),
@@ -102,9 +106,10 @@ export async function signIn(
   provider: Provider,
   user: Partial<ProviderUser> = {},
   headers: Record<string, string> = {},
+  options: object = {},
 ) {
   stubProvider(provider, { ...defaultUser, ...user });
-  const started = await startSignIn(provider);
+  const started = await startSignIn(provider, options);
   const response = await callback(provider, started.state, started.cookie, headers);
   const cookie = cookiePairs(response).find((pair) => pair.includes("session_token=")) ?? "";
   return { response, cookie };

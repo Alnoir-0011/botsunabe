@@ -4,5 +4,5 @@
     "lib": ["es2024"],
     "types": []
   },
-  "include": ["src/worker", "cloudflare.config.ts", ".cloudflare/types/index.d.ts"]
+  "include": ["src/worker", "src/shared", "cloudflare.config.ts", ".cloudflare/types/index.d.ts"]
 }

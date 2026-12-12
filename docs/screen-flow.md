@@ -1,6 +1,6 @@
 # 画面遷移図
 
-> Claude Docs「没ネタ闇鍋アプリ 要件定義書」の「画面遷移図」タブを Mermaid で書き起こしたものです（2026-12-10 時点）。正本は [Claude Docs](https://claude.ai/artifact/DfDsgeJXaMtDqB1i9zA9JF) です。
+> Claude Docs「没ネタ闇鍋アプリ 要件定義書」の「画面遷移図」タブを Mermaid で書き起こしたものです（2026-12-12 時点）。正本は [Claude Docs](https://claude.ai/artifact/DfDsgeJXaMtDqB1i9zA9JF) です。
 
 鍋の部屋はS-04からS-07へ一方向に進み、履歴はS-01から開きます。
 
@@ -15,6 +15,7 @@ flowchart TD
   s02["S-02 没鍋を開く<br>奉行：人数とラウンド数"]
   s03["S-03 参加<br>招待URL・ゲスト可"]
   login["ログイン（外部）<br>GitHub・Google"]
+  s11["S-11 設定<br>表示名を変える"]
   s04["S-04 待合<br>手札を持ち込む・作る"]
   s05["S-05 札を引く<br>相手の手札から裏で1枚"]
   s06["S-06 煮込み・実食<br>AIが1案にまとめる"]
@@ -29,6 +30,9 @@ flowchart TD
   s02 -- 作成して入る --> s04
   startInvite --> s03
   s03 <--> login
+  login -- 初回ログイン --> s11
+  s01 -- ヘッダーの名前 --> s11
+  s11 -- 手札置き場へ --> s01
   s03 -- 参加する --> s04
   s04 -- 奉行が出汁を選んで開始 --> s05
   s05 -- 全員が引き終わる --> s06

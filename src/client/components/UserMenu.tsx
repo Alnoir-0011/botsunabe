@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/authClient.ts";
 
@@ -35,7 +36,10 @@ export function UserMenu() {
   return (
     <>
       <div className="flex min-w-0 items-center gap-3">
-        <span className="truncate">{session.user.name}</span>
+        <Link to="/settings" className="truncate underline">
+          {session.user.name}
+          <span className="sr-only">（設定）</span>
+        </Link>
         <button
           type="button"
           className="shrink-0 underline disabled:opacity-60"

@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as HistoryIndexRouteImport } from './routes/history.index'
 import { Route as HistoryRecordIdRouteImport } from './routes/history.$recordId'
 import { Route as JoinInviteTokenRouteImport } from './routes/join.$inviteToken'
@@ -21,6 +22,11 @@ import { Route as PotsPotIdRegisterRouteImport } from './routes/pots.$potId.regi
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HistoryIndexRoute = HistoryIndexRouteImport.update({
@@ -61,6 +67,7 @@ const PotsPotIdRegisterRoute = PotsPotIdRegisterRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/settings': typeof SettingsRoute
   '/history/$recordId': typeof HistoryRecordIdRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
   '/pots/$potId': typeof PotsPotIdRouteWithChildren
@@ -71,6 +78,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/settings': typeof SettingsRoute
   '/history/$recordId': typeof HistoryRecordIdRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
   '/pots/new': typeof PotsNewRoute
@@ -81,6 +89,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/settings': typeof SettingsRoute
   '/history/$recordId': typeof HistoryRecordIdRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
   '/pots/$potId': typeof PotsPotIdRouteWithChildren
@@ -93,6 +102,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/settings'
     | '/history/$recordId'
     | '/join/$inviteToken'
     | '/pots/$potId'
@@ -103,6 +113,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/settings'
     | '/history/$recordId'
     | '/join/$inviteToken'
     | '/pots/new'
@@ -112,6 +123,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/settings'
     | '/history/$recordId'
     | '/join/$inviteToken'
     | '/pots/$potId'
@@ -123,6 +135,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  SettingsRoute: typeof SettingsRoute
   HistoryRecordIdRoute: typeof HistoryRecordIdRoute
   JoinInviteTokenRoute: typeof JoinInviteTokenRoute
   PotsPotIdRoute: typeof PotsPotIdRouteWithChildren
@@ -137,6 +150,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/history/': {
@@ -207,6 +227,7 @@ const PotsPotIdRouteWithChildren = PotsPotIdRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  SettingsRoute: SettingsRoute,
   HistoryRecordIdRoute: HistoryRecordIdRoute,
   JoinInviteTokenRoute: JoinInviteTokenRoute,
   PotsPotIdRoute: PotsPotIdRouteWithChildren,

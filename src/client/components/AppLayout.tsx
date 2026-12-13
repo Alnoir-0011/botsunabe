@@ -1,9 +1,9 @@
+import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useLoginResultToast } from "../lib/useLoginResultToast.ts";
 import { useResetCacheOnUserChange } from "../lib/useResetCacheOnUserChange.ts";
 import { Toaster } from "./Toaster.tsx";
 import { UserMenu } from "./UserMenu.tsx";
-import { Link } from "@tanstack/react-router";
 
 export function AppLayout({ children }: { children: ReactNode }) {
   useResetCacheOnUserChange();

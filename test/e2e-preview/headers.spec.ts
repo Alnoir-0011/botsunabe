@@ -143,3 +143,27 @@ test("成功のトーストが自動で消えたあとも、CSP に違反しな�
   await expect(region.getByText("ログインしました。")).toBeHidden();
   expect(await page.evaluate("window.violations")).toEqual([]);
 });
+
+test("札のモーダルを開いても、CSP に違反せず、幅360px の画面に収まる", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await collectCspViolations(page);
+  await mockLoggedInSession(page);
+  await page.route(/\/api\/cards/, (route) =>
+    route.fulfill({
+      json: {
+        cards: [{ id: "card-1", title: "没鍋", description: "煮込む", reason: "時間がなかった" }],
+        nextCursor: null,
+      },
+    }),
+  );
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "没鍋を編集" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "札を編集" });
+  await expect(dialog).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(360);
+  expect(await page.evaluate("window.violations")).toEqual([]);
+});

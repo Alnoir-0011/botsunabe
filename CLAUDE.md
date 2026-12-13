@@ -50,7 +50,7 @@
 | API のルーティング | Hono（`src/worker/app.ts`） |
 | DB へのアクセス | Drizzle ORM。D1 と鍋の Durable Object の SQLite の両方で使う |
 | ログイン | better-auth で GitHub・Google の OAuth を Workers 上に実装（外部の認証サービスは使わない） |
-| 入力の検証 | Zod（今は `/api/auth/update-user` の本文だけ。画面のバンドルには入れない） |
+| 入力の検証 | Zod（Worker だけ。`/api/auth/update-user` と `/api/cards` の本文の形。画面と `src/shared/` では使わず、画面のバンドルには入れない） |
 | AI | OpenAI API の小型モデルを、鍋の Durable Object から呼ぶ |
 
 - Rails・Ruby、Next.js、Vercel、Supabase は使いません。常駐サーバーも持ちません
@@ -73,7 +73,7 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。静的アセットの `public/_headers` で付けます
 - `/api/` のレスポンスには、`src/worker/api-headers.ts` が `Cache-Control: no-store` と `X-Content-Type-Options: nosniff` を付けます（`_headers` は Worker のレスポンスにかからないため）
 - API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）。Hono は GET の経路に HEAD でも応答し、`Allow` にも HEAD を含めます
-- API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`401`、`403`、`404`、`405`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
+- API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`400`、`401`、`403`、`404`、`405`、`413`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
 
 ### ログイン
 
@@ -193,6 +193,30 @@ pnpm run db:generate
   - CSP 違反の通知先（`report-to`）を作るか
   - `deploy` は必ず `vite build` し直してから行う手順にすること（`test:e2e` が `.cloudflare/output/` を `--mode e2e` の出力で上書きするため）
 
+### 手札置き場（札）
+
+札の作成・編集・削除は S-01 で行います。API は `src/worker/cards.ts` で、すべて `requireUser` を付けます。
+
+| メソッド | 経路 | 動作 |
+| --- | --- | --- |
+| GET | `/api/cards?cursor=` | 自分の札を新しい順に20件と `nextCursor`（続きがなければ `null`）を返す |
+| POST | `/api/cards` | 作成して `201` を返す |
+| PUT | `/api/cards/:id` | 3項目を丸ごと更新する |
+| DELETE | `/api/cards/:id` | 物理削除して `204` を返す |
+
+- 札の返す項目は `id`、`title`、`description`、`reason` だけです。持ち主の ID は返しません
+- 他人の札と存在しない札への PUT・DELETE は、どちらも `404` です。他人の札の存在を知らせないためです。本文が不正なとき（`strictObject` に合わない、入力ルール違反、JSON でない）は `400`、カーソルの形式が違うときも `400` です。POST と PUT の本文が8KB を超えると、読む前に `413`（`hono/body-limit`）です。パースしてからでは、巨大な本文をメモリに読んだあとになるためです
+- カーソルは `<作成日時のミリ秒>_<id>` の不透明な文字列で、画面は中身を見ません。同じミリ秒に作った札があっても、`(created_at, id)` の降順で並びと続きが決まります
+- 入力ルールは `src/shared/card.ts` の `parseCard` にあり、Worker と画面の両方で使います。タイトルは40、一言説明と没になった理由は140コードポイントで、3項目とも必須です。前後の空白を除きます。タイトルは改行不可で、一言説明と理由は改行（LF）を許します（CRLF は LF にそろえ、3つ以上続く改行は空行1つにまとめます。一覧の札が改行だけで縦長になるためです）。制御文字と見えない書式文字の扱いは表示名と同じです（正規表現は `src/shared/text-characters.ts`）
+- 正規表現を文字列から `new RegExp` で組み立てると、workerd（Worker のテスト）で構文エラーになります。`text-characters.ts` はリテラルで書いています
+- 札の数に上限はありません。作成の回数制限は本番の準備（#20）で扱います
+- 札の入力の不適切な内容の確認は、MVP では入れていません（別途対応）。OpenAI への外部送信は、まだありません
+- 作成と編集は、S-01 の上に出すモーダル（`CardDialog`。Base UI の Dialog）です。経路は足していません。削除は編集のモーダルの中にあり、「削除する」のあと「本当に削除する」で確定します。作成の画面に、札の内容が OpenAI に送られることを書いています
+- 一覧は TanStack Query の `useInfiniteQuery`（キーは `["cards"]`）で、20件ずつ読み込み、「もっと見る」で続きを足します。保存・削除のあとは、このキーを取り直します（待たずに、トーストとモーダルを閉じるのを先にします）。取り直しの失敗と、一覧の 401（ログイン切れの案内とセッションの取り直し）は、画面内に出します。`retry: false` なのは、失敗の表示までに数秒かかるためで、「もう一度読み込む」で人が再試行します
+- モーダルを閉じる処理（`onDone`）は、`useMutation` のオプションでなく、`mutate` に渡すコールバックに置きます。前者は、モーダルを閉じて別の札を開いたあとも発火し、開いたばかりのモーダルを閉じるためです。ユーザーが直接入れ替わったときに前の人の札が残らないよう、`StashScreen` は `key` にユーザーの ID を付けた中身を描きます。削除は、対象がすでに無くて `404` のときも、削除できたものとして扱います
+- 札の文は React の既定の描画だけで出し、`dangerouslySetInnerHTML` は使いません。改行は `whitespace-pre-line` で見せます
+- トーストの `role="dialog"` と、モーダルの `role="dialog"` は同じです。テストでモーダルを探すときは、名前（「札を作る」「札を編集」）を付けます
+
 ### DB とマイグレーション
 
 DB へのアクセスには Drizzle ORM を使います。スキーマを TypeScript で書き、`pnpm run db:generate` で SQL のマイグレーションを生成します。マイグレーションを手で書き換えません。
@@ -241,7 +265,7 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | `src/worker/auth/` | ログインの設定と、ログインを必須にするミドルウェア |
 | `src/worker/db/` | D1 のスキーマ |
 | `src/worker/pot/` | 鍋の Durable Object のスキーマとマイグレーション |
-| `src/shared/` | Worker と画面で共有するコード（表示名の制約） |
+| `src/shared/` | Worker と画面で共有するコード（表示名と札の入力の制約） |
 | `migrations/` | D1 のマイグレーション |
 | `scripts/` | 開発用の Node スクリプト（ローカル用の D1 の UUID と、ローカルへのマイグレーションの適用） |
 | `test/unit/worker/`、`test/unit/client/`、`test/unit/shared/` | Vitest のテスト |

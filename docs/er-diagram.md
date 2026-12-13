@@ -43,6 +43,8 @@ erDiagram
     string title "タイトル"
     string description "一言説明"
     string reason "没になった理由"
+    datetime created_at "作成日時（一覧の並び順）"
+    datetime updated_at "更新日時"
   }
 
   %% 鍋ごとの Durable Object：鍋の中のデータ

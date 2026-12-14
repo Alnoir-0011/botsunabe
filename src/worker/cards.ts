@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { and, desc, eq, lt, or } from "drizzle-orm";
+import { and, count, desc, eq, lt, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -78,11 +78,14 @@ export const cards = new Hono<{ Variables: { userId: string } }>()
       .orderBy(desc(schema.card.createdAt), desc(schema.card.id))
       // 1件多く取るのは、続きがあるかを別の問い合わせなしで知るため
       .limit(pageSize + 1);
+    // cursor の条件を含めないのは、total が何ページ目でも同じ総数でなければならないため
+    const [totalRow] = await getDb().select({ total: count() }).from(schema.card).where(owned);
     const page = rows.slice(0, pageSize);
     const last = page.at(-1);
     return c.json({
       cards: page.map(toResponse),
       nextCursor: rows.length > pageSize && last ? `${last.createdAt.getTime()}_${last.id}` : null,
+      total: totalRow?.total ?? 0,
     });
   })
   .post("/", limitBody, async (c) => {

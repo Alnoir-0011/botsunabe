@@ -131,12 +131,17 @@ async function openAsLoggedInUserWithFailingSignOut(page: Page) {
   );
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "ログアウト" })).toBeVisible();
+  await expect(userMenuTrigger(page)).toBeVisible();
   await page.evaluate("document.fonts.ready.then(() => true)");
 }
 
+function userMenuTrigger(page: Page) {
+  return page.getByRole("banner").getByRole("button");
+}
+
 async function failToLogOut(page: Page) {
-  await page.getByRole("button", { name: "ログアウト" }).click();
+  await userMenuTrigger(page).click();
+  await page.getByRole("menuitem", { name: "ログアウト" }).click();
   await expect(toastRegion(page)).toContainText("ログアウトできませんでした");
 }
 
@@ -170,15 +175,23 @@ test.describe("幅360px で、ログイン中の表示名が長い", () => {
     expect(scrollWidth).toBeLessThanOrEqual(360);
   });
 
-  test("ログアウトのボタンが、画面の内側に見えて、押せる", async ({ page }) => {
+  test("ユーザーメニューのトリガーと、開いたメニューの「ログアウト」が、画面の内側に見えて、押せる", async ({
+    page,
+  }) => {
     await openAsLoggedInUserWithFailingSignOut(page);
+    const trigger = userMenuTrigger(page);
+    const triggerBox = await trigger.boundingBox();
 
-    const button = page.getByRole("button", { name: "ログアウト" });
-    const box = await button.boundingBox();
+    await trigger.click();
+    const item = page.getByRole("menuitem", { name: "ログアウト" });
+    const itemBox = await item.boundingBox();
 
-    await expect(button).toBeVisible();
-    await expect(button).toBeEnabled();
-    expect(box?.x).toBeGreaterThanOrEqual(0);
-    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(360);
+    await expect(trigger).toBeEnabled();
+    await expect(item).toBeVisible();
+    await expect(item).toBeEnabled();
+    for (const box of [triggerBox, itemBox]) {
+      expect(box?.x).toBeGreaterThanOrEqual(0);
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(360);
+    }
   });
 });

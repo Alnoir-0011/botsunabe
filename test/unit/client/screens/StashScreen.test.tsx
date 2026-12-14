@@ -2,7 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { logInAs, refetchSession } from "@test/client/authClient.ts";
 import { findToast } from "@test/client/toast.ts";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { App } from "@/client/App.tsx";
 import type { Card } from "@/client/lib/cardsApi.ts";
 import { createAppRouter } from "@/client/router.ts";
@@ -12,7 +12,10 @@ const pageSize = 20;
 let stored: Card[];
 let failWith: number | "network" | undefined;
 let failReadsWith: number | undefined;
+let failWritesWith: number | "network" | undefined;
+let confirmSpy: MockInstance<typeof window.confirm>;
 let holdWrites: Promise<void> | undefined;
+let holdReads: Promise<void> | undefined;
 let calls: { method: string; path: string; body: unknown }[];
 
 function makeCard(index: number): Card {
@@ -45,16 +48,27 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit) {
   if (method === "GET" && failReadsWith !== undefined) {
     return respond({ status: failReadsWith });
   }
+  if (method !== "GET" && failWritesWith !== undefined) {
+    if (failWritesWith === "network") {
+      throw new TypeError("network");
+    }
+    return respond({ status: failWritesWith });
+  }
   if (method !== "GET") {
     await holdWrites;
   }
   if (method === "GET") {
+    await holdReads;
     const start = Number(url.searchParams.get("cursor") ?? 0);
     const page = stored.slice(start, start + pageSize);
     const next = start + pageSize;
     return respond({
       status: 200,
-      body: { cards: page, nextCursor: next < stored.length ? String(next) : null },
+      body: {
+        cards: page,
+        nextCursor: next < stored.length ? String(next) : null,
+        total: stored.length,
+      },
     });
   }
   if (method === "POST") {
@@ -73,13 +87,17 @@ beforeEach(() => {
   stored = [];
   failWith = undefined;
   failReadsWith = undefined;
+  failWritesWith = undefined;
   holdWrites = undefined;
+  holdReads = undefined;
   calls = [];
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
+  confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
   logInAs("Taro");
 });
 
 afterEach(() => {
+  confirmSpy.mockRestore();
   vi.unstubAllGlobals();
 });
 
@@ -125,7 +143,105 @@ describe("手札置き場の一覧", () => {
   it("履歴への入口がある", async () => {
     await renderStash();
 
-    expect(screen.getByRole("link", { name: "履歴を見る" })).toHaveAttribute("href", "/history");
+    expect(screen.getByRole("link", { name: "履歴を見る →" })).toHaveAttribute("href", "/history");
+  });
+
+  it("「札を作る」の装飾の「＋」は、読み上げの名前に含めない", async () => {
+    await renderStash();
+
+    const button = main().getByRole("button", { name: "札を作る" });
+
+    expect(button).toHaveTextContent("＋");
+    expect(button).toHaveAccessibleName("札を作る");
+  });
+
+  it("札の内容が OpenAI に送られる注記を、「札を作る」の下に常に出す", async () => {
+    await renderStash();
+
+    const button = main().getByRole("button", { name: "札を作る" });
+    const note = await main().findByText("札の内容は、煮込むときにOpenAIへ送られます");
+
+    expect(button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("読み込みに失敗していても、OpenAI に送られる注記を出す", async () => {
+    failWith = 500;
+
+    await renderStash();
+    await main().findByRole("alert");
+
+    expect(main().getByText("札の内容は、煮込むときにOpenAIへ送られます")).toBeInTheDocument();
+  });
+
+  it("貯めてある札の枚数を、見出しの下に出す", async () => {
+    stored = [makeCard(1), makeCard(2), makeCard(3)];
+
+    await renderStash();
+
+    expect(await main().findByText("貯めてある札 3枚")).toBeInTheDocument();
+  });
+
+  it("札が0枚でも、枚数を出す", async () => {
+    await renderStash();
+
+    expect(await main().findByText("貯めてある札 0枚")).toBeInTheDocument();
+  });
+
+  it("最初の読み込みが終わるまでは、枚数を出さない", async () => {
+    stored = [makeCard(1)];
+    let release: () => void = () => {};
+    holdReads = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    await renderStash();
+
+    expect(main().queryByText(/貯めてある札/)).not.toBeInTheDocument();
+    release();
+    expect(await main().findByText("貯めてある札 1枚")).toBeInTheDocument();
+  });
+
+  it("読み込みに失敗して一覧が無いときは、枚数を出さない", async () => {
+    stored = [makeCard(1)];
+    failWith = 500;
+
+    await renderStash();
+    await main().findByRole("alert");
+
+    expect(main().queryByText(/貯めてある札/)).not.toBeInTheDocument();
+  });
+
+  it("札を作ると、枚数が増える", async () => {
+    stored = [makeCard(1)];
+    await renderStash();
+    await main().findByText("貯めてある札 1枚");
+    const form = await openCreate();
+
+    fill(form, { タイトル: "a", 一言説明: "b", 没になった理由: "c" });
+    fireEvent.click(form.getByRole("button", { name: "保存する" }));
+
+    await waitFor(() => expect(main().getByText("貯めてある札 2枚")).toBeInTheDocument());
+  });
+
+  it("札を削除すると、枚数が減る", async () => {
+    stored = [makeCard(1), makeCard(2)];
+    await renderStash();
+    await main().findByText("貯めてある札 2枚");
+
+    fireEvent.click(main().getByRole("button", { name: "札1を削除" }));
+
+    await waitFor(() => expect(main().getByText("貯めてある札 1枚")).toBeInTheDocument());
+  });
+
+  it("複数ページ読み込んだあとは、最新のページの枚数を使う", async () => {
+    stored = Array.from({ length: 25 }, (_, i) => makeCard(i));
+    await renderStash();
+    await main().findByText("貯めてある札 25枚");
+    stored = [...stored, makeCard(25)];
+
+    fireEvent.click(main().getByRole("button", { name: "もっと見る" }));
+
+    expect(await main().findByText("貯めてある札 26枚")).toBeInTheDocument();
   });
 
   it("札がないときは、その旨を伝える", async () => {
@@ -134,14 +250,42 @@ describe("手札置き場の一覧", () => {
     expect(await main().findByText(/まだ札がありません/)).toBeInTheDocument();
   });
 
-  it("札のタイトル、説明、理由を出す", async () => {
+  it("札のタイトルと一言説明を出す", async () => {
     stored = [makeCard(1)];
 
     await renderStash();
 
     expect(await main().findByRole("heading", { level: 2, name: "札1" })).toBeInTheDocument();
     expect(main().getByText("説明1")).toBeInTheDocument();
-    expect(main().getByText("理由1")).toBeInTheDocument();
+  });
+
+  it("カードに、没になった理由の本文を出さない", async () => {
+    stored = [makeCard(1)];
+
+    await renderStash();
+    await main().findByRole("heading", { level: 2, name: "札1" });
+
+    expect(main().queryByText("理由1")).not.toBeInTheDocument();
+  });
+
+  it("カードに、「没になった理由」の見出しを出さない", async () => {
+    stored = [makeCard(1)];
+
+    await renderStash();
+    await main().findByRole("heading", { level: 2, name: "札1" });
+
+    expect(main().queryByText("没になった理由")).not.toBeInTheDocument();
+  });
+
+  it("カードのボタンは、「編集」と「削除」の2つだけ", async () => {
+    stored = [makeCard(1)];
+
+    await renderStash();
+    const card = within(await main().findByRole("listitem"));
+
+    expect(card.getAllByRole("button")).toHaveLength(2);
+    expect(card.getByRole("button", { name: "札1を編集" })).toHaveTextContent("編集");
+    expect(card.getByRole("button", { name: "札1を削除" })).toHaveTextContent("削除");
   });
 
   it("札の文に HTML があっても、そのまま文字として出す", async () => {
@@ -211,6 +355,62 @@ describe("手札置き場の一覧", () => {
     fireEvent.click(main().getByRole("button", { name: "もう一度読み込む" }));
 
     expect(await main().findByRole("heading", { level: 2, name: "札1" })).toBeInTheDocument();
+  });
+});
+
+describe("没鍋を開く入口", () => {
+  const openPotLink = () => main().getByRole("link", { name: "没鍋を開く" });
+
+  it("札が0枚でも、没鍋を開くリンクを出す", async () => {
+    await renderStash();
+    await main().findByText(/まだ札がありません/);
+
+    expect(openPotLink()).toHaveAttribute("href", "/pots/new");
+  });
+
+  it("読み込み中も、没鍋を開くリンクを出す", async () => {
+    let release: () => void = () => {};
+    holdReads = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    await renderStash();
+
+    expect(main().getByRole("status")).toBeInTheDocument();
+    expect(openPotLink()).toHaveAttribute("href", "/pots/new");
+    release();
+    await main().findByText(/まだ札がありません/);
+  });
+
+  it("読み込みに失敗していても、没鍋を開くリンクを出す", async () => {
+    failWith = 500;
+
+    await renderStash();
+    await main().findByRole("alert");
+
+    expect(openPotLink()).toHaveAttribute("href", "/pots/new");
+  });
+
+  it("札の一覧より後ろに、没鍋を開くリンクを置く", async () => {
+    stored = [makeCard(1)];
+
+    await renderStash();
+    const list = await main().findByRole("list");
+
+    expect(
+      list.compareDocumentPosition(openPotLink()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("「もっと見る」より後ろに、没鍋を開くリンクを置く", async () => {
+    stored = Array.from({ length: 25 }, (_, i) => makeCard(i));
+
+    await renderStash();
+    const more = await main().findByRole("button", { name: "もっと見る" });
+
+    expect(
+      more.compareDocumentPosition(openPotLink()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
 
@@ -367,6 +567,14 @@ describe("札の作成", () => {
     );
     expect(writes()).toEqual([]);
   });
+
+  it("作成の画面には、削除を出さない", async () => {
+    await renderStash();
+
+    const form = await openCreate();
+
+    expect(form.queryByRole("button", { name: "削除する" })).not.toBeInTheDocument();
+  });
 });
 
 describe("札の編集", () => {
@@ -402,45 +610,10 @@ describe("札の編集", () => {
     expect(await main().findByRole("heading", { level: 2, name: "新しい札" })).toBeInTheDocument();
   });
 
-  it("作成の画面には、削除を出さない", async () => {
-    await renderStash();
-
-    const form = await openCreate();
-
-    expect(form.queryByRole("button", { name: "削除する" })).not.toBeInTheDocument();
-  });
-
-  it("削除は、確認を挟んでから行う", async () => {
+  it("編集の画面には、削除を出さない", async () => {
     const form = await openEdit();
 
-    fireEvent.click(form.getByRole("button", { name: "削除する" }));
-    expect(writes()).toEqual([]);
-    fireEvent.click(form.getByRole("button", { name: "本当に削除する" }));
-
-    expect(await findToast("削除しました。")).toBeInTheDocument();
-    expect(writes()).toEqual([{ method: "DELETE", path: "/api/cards/id-1", body: undefined }]);
-    expect(await main().findByText(/まだ札がありません/)).toBeInTheDocument();
-  });
-
-  it("削除をやめると、札を残す", async () => {
-    const form = await openEdit();
-
-    fireEvent.click(form.getByRole("button", { name: "削除する" }));
-    fireEvent.click(form.getByRole("button", { name: "やめる" }));
-
-    expect(form.getByRole("button", { name: "削除する" })).toBeInTheDocument();
-    expect(writes()).toEqual([]);
-  });
-
-  it("削除の対象がすでに無くても、削除できたものとして閉じる", async () => {
-    const form = await openEdit();
-    failWith = 404;
-
-    fireEvent.click(form.getByRole("button", { name: "削除する" }));
-    fireEvent.click(form.getByRole("button", { name: "本当に削除する" }));
-
-    expect(await findToast("削除しました。")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "札を編集" })).toBeNull());
+    expect(form.queryByRole("button", { name: /削除/ })).not.toBeInTheDocument();
   });
 
   it("札が見つからないときは、その旨を伝える", async () => {
@@ -450,5 +623,272 @@ describe("札の編集", () => {
     fireEvent.click(form.getByRole("button", { name: "保存する" }));
 
     expect(await form.findByRole("alert")).toHaveTextContent("この札は見つかりませんでした。");
+  });
+});
+
+describe("札の削除", () => {
+  async function renderWithCard() {
+    stored = [makeCard(1)];
+    await renderStash();
+    await main().findByRole("heading", { level: 2, name: "札1" });
+  }
+
+  const deleteButton = () => main().getByRole("button", { name: "札1を削除" });
+
+  it("押すと、札のタイトルを入れて確認する", async () => {
+    await renderWithCard();
+
+    fireEvent.click(deleteButton());
+
+    expect(confirmSpy).toHaveBeenCalledWith("「札1」を削除しますか？");
+  });
+
+  it("確認で OK なら、その札を削除して、トーストで伝え、一覧から消す", async () => {
+    await renderWithCard();
+
+    fireEvent.click(deleteButton());
+
+    expect(await findToast("削除しました。")).toBeInTheDocument();
+    expect(writes()).toEqual([{ method: "DELETE", path: "/api/cards/id-1", body: undefined }]);
+    expect(await main().findByText(/まだ札がありません/)).toBeInTheDocument();
+  });
+
+  it("確認でキャンセルなら、送らずに札を残す", async () => {
+    await renderWithCard();
+    confirmSpy.mockReturnValue(false);
+
+    fireEvent.click(deleteButton());
+
+    expect(writes()).toEqual([]);
+    expect(main().getByRole("heading", { level: 2, name: "札1" })).toBeInTheDocument();
+    expect(screen.queryByText("削除しました。")).not.toBeInTheDocument();
+  });
+
+  it("削除のトーストは、一覧の取り直しを待たずに出す", async () => {
+    await renderWithCard();
+    let release: () => void = () => {};
+    holdReads = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    fireEvent.click(deleteButton());
+
+    expect(await findToast("削除しました。")).toBeInTheDocument();
+    expect(main().getByRole("heading", { level: 2, name: "札1" })).toBeInTheDocument();
+    release();
+    expect(await main().findByText(/まだ札がありません/)).toBeInTheDocument();
+  });
+
+  it("削除の対象がすでに無くても、削除できたものとして扱い、一覧を取り直す", async () => {
+    await renderWithCard();
+    stored = [];
+    failWritesWith = 404;
+
+    fireEvent.click(deleteButton());
+
+    expect(await findToast("削除しました。")).toBeInTheDocument();
+    expect(await main().findByText(/まだ札がありません/)).toBeInTheDocument();
+    expect(main().queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("削除に失敗したら、画面の中に伝え、札を残す", async () => {
+    await renderWithCard();
+    failWritesWith = 500;
+
+    fireEvent.click(deleteButton());
+
+    expect(await main().findByRole("alert")).toHaveTextContent("削除できませんでした。");
+    expect(main().getByRole("heading", { level: 2, name: "札1" })).toBeInTheDocument();
+    expect(screen.queryByText("削除しました。")).not.toBeInTheDocument();
+  });
+
+  it("通信が失敗したときも、画面の中に伝える", async () => {
+    await renderWithCard();
+    failWritesWith = "network";
+
+    fireEvent.click(deleteButton());
+
+    expect(await main().findByRole("alert")).toHaveTextContent("削除できませんでした。");
+  });
+
+  it("ログインが切れていたら、その旨を伝えてセッションを取り直す", async () => {
+    await renderWithCard();
+    failWritesWith = 401;
+
+    fireEvent.click(deleteButton());
+
+    expect(await main().findByRole("alert")).toHaveTextContent("ログインが切れました。");
+    expect(refetchSession).toHaveBeenCalled();
+  });
+
+  it("失敗のあとでもう一度削除して成功したら、失敗の表示を消す", async () => {
+    await renderWithCard();
+    failWritesWith = 500;
+    fireEvent.click(deleteButton());
+    await main().findByRole("alert");
+    failWritesWith = undefined;
+
+    fireEvent.click(deleteButton());
+
+    expect(await findToast("削除しました。")).toBeInTheDocument();
+    await waitFor(() => expect(main().queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("削除している間は、同じカードの「削除」を続けて押せない", async () => {
+    await renderWithCard();
+    let release: () => void = () => {};
+    holdWrites = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    fireEvent.click(deleteButton());
+
+    await waitFor(() => expect(deleteButton()).toBeDisabled());
+    fireEvent.click(deleteButton());
+    release();
+    expect(await findToast("削除しました。")).toBeInTheDocument();
+    expect(writes()).toHaveLength(1);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+  });
+
+  describe("2枚の札があるとき", () => {
+    async function renderWithTwoCards() {
+      stored = [makeCard(1), makeCard(2)];
+      await renderStash();
+      await main().findByRole("heading", { level: 2, name: "札2" });
+    }
+
+    const deleteButtonOf = (title: string) =>
+      main().getByRole("button", { name: `${title}を削除` });
+
+    it("削除している間は、ほかの札の「削除」も押せず、送らず、確認も出さない", async () => {
+      await renderWithTwoCards();
+      let release: () => void = () => {};
+      holdWrites = new Promise((resolve) => {
+        release = resolve;
+      });
+
+      fireEvent.click(deleteButtonOf("札1"));
+
+      await waitFor(() => expect(deleteButtonOf("札1")).toBeDisabled());
+      expect(deleteButtonOf("札2")).toBeDisabled();
+      fireEvent.click(deleteButtonOf("札2"));
+      release();
+      expect(await findToast("削除しました。")).toBeInTheDocument();
+      expect(writes()).toEqual([{ method: "DELETE", path: "/api/cards/id-1", body: undefined }]);
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("削除が成功したら、残った札の「削除」がまた押せる", async () => {
+      await renderWithTwoCards();
+      let release: () => void = () => {};
+      holdWrites = new Promise((resolve) => {
+        release = resolve;
+      });
+      fireEvent.click(deleteButtonOf("札1"));
+      await waitFor(() => expect(deleteButtonOf("札2")).toBeDisabled());
+
+      release();
+
+      await waitFor(() =>
+        expect(main().queryByRole("heading", { level: 2, name: "札1" })).not.toBeInTheDocument(),
+      );
+      expect(deleteButtonOf("札2")).toBeEnabled();
+    });
+
+    it("削除に失敗したら、残った札の「削除」がまた押せる", async () => {
+      // 現状の実装でも通るはずの、全札を disabled にする実装が失敗後に解除し忘れないための回帰テスト
+      await renderWithTwoCards();
+      failWritesWith = 500;
+
+      fireEvent.click(deleteButtonOf("札1"));
+
+      expect(await main().findByRole("alert")).toHaveTextContent("削除できませんでした。");
+      expect(deleteButtonOf("札1")).toBeEnabled();
+      expect(deleteButtonOf("札2")).toBeEnabled();
+    });
+
+    function cardOf(title: string) {
+      const card = main().getByRole("heading", { level: 2, name: title }).closest("li");
+      if (card === null) {
+        throw new Error(`「${title}」のカードが見つかりません`);
+      }
+      return within(card);
+    }
+
+    const failures: [string, number | "network", string][] = [
+      ["500", 500, "削除できませんでした。もう一度お試しください。"],
+      ["通信の失敗", "network", "削除できませんでした。もう一度お試しください。"],
+      ["401", 401, "ログインが切れました。ログインし直してください。"],
+    ];
+
+    it.each(failures)(
+      "削除が %s で失敗したら、失敗した札のカードの中にだけ、失敗の表示を出す",
+      async (_name, failure, message) => {
+        await renderWithTwoCards();
+        failWritesWith = failure;
+
+        fireEvent.click(deleteButtonOf("札2"));
+
+        const alert = await main().findByRole("alert");
+        expect(alert).toHaveTextContent(message);
+        expect(cardOf("札2").getByRole("alert")).toBe(alert);
+        expect(cardOf("札1").queryByRole("alert")).not.toBeInTheDocument();
+        expect(main().getAllByRole("alert")).toHaveLength(1);
+      },
+    );
+
+    it("失敗した札が一覧の取り直しで無くなったら、失敗の表示も画面のどこにも残らない", async () => {
+      await renderWithTwoCards();
+      failWritesWith = 500;
+      fireEvent.click(deleteButtonOf("札2"));
+      await main().findByRole("alert");
+      failWritesWith = undefined;
+      stored = [makeCard(1)];
+
+      fireEvent.click(main().getByRole("button", { name: "札1を編集" }));
+      const form = within(await dialog("札を編集"));
+      fireEvent.click(form.getByRole("button", { name: "保存する" }));
+
+      await waitFor(() =>
+        expect(main().queryByRole("heading", { level: 2, name: "札2" })).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("札1の削除に失敗したあと札2の削除を始めたら、札1の失敗の表示は、札2の通信が終わる前に消える", async () => {
+      await renderWithTwoCards();
+      failWritesWith = 500;
+      fireEvent.click(deleteButtonOf("札1"));
+      expect(await cardOf("札1").findByRole("alert")).toBeInTheDocument();
+      failWritesWith = undefined;
+      let release: () => void = () => {};
+      holdWrites = new Promise((resolve) => {
+        release = resolve;
+      });
+
+      fireEvent.click(deleteButtonOf("札2"));
+
+      await waitFor(() => expect(deleteButtonOf("札2")).toBeDisabled());
+      expect(main().queryByRole("alert")).not.toBeInTheDocument();
+      release();
+    });
+
+    it("札1の削除に失敗したあと札2の削除に成功したら、トーストを出し、札2だけが一覧から消える", async () => {
+      await renderWithTwoCards();
+      failWritesWith = 500;
+      fireEvent.click(deleteButtonOf("札1"));
+      expect(await cardOf("札1").findByRole("alert")).toBeInTheDocument();
+      failWritesWith = undefined;
+
+      fireEvent.click(deleteButtonOf("札2"));
+
+      expect(await findToast("削除しました。")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(main().queryByRole("heading", { level: 2, name: "札2" })).not.toBeInTheDocument(),
+      );
+      expect(main().getByRole("heading", { level: 2, name: "札1" })).toBeInTheDocument();
+      expect(main().queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 });

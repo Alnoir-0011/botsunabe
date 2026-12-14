@@ -11,7 +11,13 @@ import {
 } from "../../shared/card.ts";
 import { lengthOf } from "../../shared/text-characters.ts";
 import { authClient } from "../lib/authClient.ts";
-import { type Card, CardsApiError, createCard, deleteCard, updateCard } from "../lib/cardsApi.ts";
+import {
+  type Card,
+  CardsApiError,
+  createCard,
+  sessionExpiredMessage,
+  updateCard,
+} from "../lib/cardsApi.ts";
 import { useToast } from "../lib/toast.ts";
 import { Spinner } from "./Spinner.tsx";
 
@@ -37,7 +43,7 @@ function errorMessage(field: CardField, error: CardError) {
 
 function failureMessage(error: unknown) {
   if (error instanceof CardsApiError && error.status === 401) {
-    return "ログインが切れました。ログインし直してください。";
+    return sessionExpiredMessage;
   }
   if (error instanceof CardsApiError && error.status === 404) {
     return "この札は見つかりませんでした。ほかの画面で削除されたかもしれません。";
@@ -47,7 +53,8 @@ function failureMessage(error: unknown) {
 
 const emptyCard: CardInput = { title: "", description: "", reason: "" };
 
-const inputClass = "mt-1 block w-full rounded border border-ink/40 bg-white px-3 py-2";
+const inputClass =
+  "mt-1 block w-full rounded-lg border border-ink/40 bg-card px-3 py-2 text-card-ink";
 
 function CardForm({ card, onDone }: { card?: Card; onDone: () => void }) {
   const [values, setValues] = useState<CardInput>(
@@ -56,28 +63,18 @@ function CardForm({ card, onDone }: { card?: Card; onDone: () => void }) {
   );
   const [errors, setErrors] = useState<CardErrors>({});
   const [failure, setFailure] = useState<string>();
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const queryClient = useQueryClient();
   const toast = useToast();
   const { refetch: refetchSession } = authClient.useSession();
 
   const finish = useMutation({
-    mutationFn: async (action: { kind: "save"; input: CardInput } | { kind: "delete" }) => {
-      if (action.kind === "delete" && card) {
-        // 404 を成功とみなすのは、ほかのタブですでに削除されていて、したかったことは済んでいるため
-        await deleteCard(card.id).catch((error) => {
-          if (!(error instanceof CardsApiError && error.status === 404)) {
-            throw error;
-          }
-        });
-      } else if (action.kind === "save") {
-        await (card ? updateCard(card.id, action.input) : createCard(action.input));
-      }
+    mutationFn: async (input: CardInput) => {
+      await (card ? updateCard(card.id, input) : createCard(input));
     },
     // onDone をここに置かないのは、useMutation のオプションの onSuccess は、モーダルを閉じて別の札を開いたあとも発火し、
     // 開いたばかりのモーダルを閉じてしまうため。mutate に渡したコールバックは、アンマウント後には呼ばれない
-    onSuccess: (_data, action) => {
-      toast.success(action.kind === "delete" ? "削除しました。" : "保存しました。");
+    onSuccess: () => {
+      toast.success("保存しました。");
       // await しないのは、読み込み済みの全ページを順に取り直す間、モーダルが開いたままになるため
       void queryClient.invalidateQueries({ queryKey: ["cards"] });
     },
@@ -103,7 +100,7 @@ function CardForm({ card, onDone }: { card?: Card; onDone: () => void }) {
       return;
     }
     setErrors({});
-    finish.mutate({ kind: "save", input: parsed.card }, { onSuccess: onDone });
+    finish.mutate(parsed.card, { onSuccess: onDone });
   }
 
   function field(name: CardField) {
@@ -152,52 +149,12 @@ function CardForm({ card, onDone }: { card?: Card; onDone: () => void }) {
           disabled={busy}
         >
           保存する
-          {busy && !confirmingDelete && <Spinner />}
+          {busy && <Spinner />}
         </button>
         <Dialog.Close className="rounded border border-ink/40 px-4 py-2" disabled={busy}>
           キャンセル
         </Dialog.Close>
       </div>
-      {card && (
-        <div className="border-t border-ink/20 pt-3">
-          {confirmingDelete ? (
-            <div className="space-y-2">
-              <p>この札を削除します。元に戻せません。</p>
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  className="flex items-center gap-2 rounded border border-ink px-4 py-2 font-bold disabled:opacity-60"
-                  disabled={busy}
-                  onClick={() => {
-                    setFailure(undefined);
-                    finish.mutate({ kind: "delete" }, { onSuccess: onDone });
-                  }}
-                >
-                  本当に削除する
-                  {busy && <Spinner />}
-                </button>
-                <button
-                  type="button"
-                  className="rounded border border-ink/40 px-4 py-2"
-                  disabled={busy}
-                  onClick={() => setConfirmingDelete(false)}
-                >
-                  やめる
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="rounded border border-ink/40 px-4 py-2"
-              disabled={busy}
-              onClick={() => setConfirmingDelete(true)}
-            >
-              削除する
-            </button>
-          )}
-        </div>
-      )}
     </form>
   );
 }
@@ -217,8 +174,8 @@ export function CardDialog({ target, onClose }: Props) {
   return (
     <Dialog.Root open={target !== null} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-20 bg-ink/50" />
-        <Dialog.Popup className="fixed top-1/2 left-1/2 z-30 max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded bg-surface p-5 text-ink shadow-lg">
+        <Dialog.Backdrop className="fixed inset-0 z-20 bg-black/50" />
+        <Dialog.Popup className="fixed top-1/2 left-1/2 z-30 max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-surface p-5 text-ink shadow-lg">
           <Dialog.Title className="font-display text-xl">
             {shown?.kind === "edit" ? "札を編集" : "札を作る"}
           </Dialog.Title>

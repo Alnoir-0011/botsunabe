@@ -1,8 +1,17 @@
+import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/authClient.ts";
 import { closeAllToasts, loggedOutMessage, useToast } from "../lib/toast.ts";
+
+const menuItemClass =
+  "block cursor-default px-4 py-3 outline-none data-disabled:opacity-60 data-highlighted:bg-card-action data-highlighted:text-card";
+
+// コードポイントで切らないのは、ZWJ でつないだ絵文字や国旗、結合文字が途中で分かれるため
+function firstGrapheme(text: string): string | undefined {
+  return new Intl.Segmenter().segment(text).containing(0)?.segment;
+}
 
 export function UserMenu() {
   const { data: session } = authClient.useSession();
@@ -45,20 +54,28 @@ export function UserMenu() {
   }
 
   return (
-    <div className="flex min-w-0 items-center gap-3">
-      {/* static のままにしないのは、truncate が絶対配置の sr-only を切り取らず、画面の外にはみ出して横スクロールが出るため */}
-      <Link to="/settings" className="relative truncate underline">
-        {session.user.name}
-        <span className="sr-only">（設定）</span>
-      </Link>
-      <button
-        type="button"
-        className="shrink-0 underline disabled:opacity-60"
-        disabled={leaving}
-        onClick={logOut}
-      >
-        ログアウト
-      </button>
-    </div>
+    <Menu.Root>
+      <Menu.Trigger className="flex min-w-0 items-center gap-3 rounded-full pr-2 hover:bg-ink/10">
+        <span
+          aria-hidden="true"
+          className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent font-bold text-accent-ink"
+        >
+          {firstGrapheme(session.user.name)}
+        </span>
+        <span className="truncate text-ink/80">{session.user.name}</span>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner align="end" sideOffset={8} className="z-40">
+          <Menu.Popup className="min-w-40 overflow-hidden rounded-xl bg-card py-1 text-card-ink shadow-lg">
+            <Menu.LinkItem closeOnClick render={<Link to="/settings" />} className={menuItemClass}>
+              設定
+            </Menu.LinkItem>
+            <Menu.Item disabled={leaving} onClick={logOut} className={menuItemClass}>
+              ログアウト
+            </Menu.Item>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }

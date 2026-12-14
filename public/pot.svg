@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 70" width="88" height="70">
+  <title>鍋のイラスト</title>
+  <rect width="88" height="70" rx="10" fill="#a3402b" />
+  <rect x="12" y="9" width="64" height="52" rx="6" fill="#d4a56c" stroke="#8a5a33" stroke-width="2" />
+  <circle cx="44" cy="37" r="17" fill="#17120f" />
+  <circle cx="44" cy="37" r="14" fill="#0b0907" />
+  <circle cx="22.5" cy="18" r="4.5" fill="#f0932b" />
+  <g fill="none" stroke="#f3ede4" stroke-width="1.6" stroke-linecap="round" opacity="0.85">
+    <path d="M41 17c-2-3 2-5 0-8" />
+    <path d="M47 17c-2-3 2-5 0-8" />
+  </g>
+</svg>

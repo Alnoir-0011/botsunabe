@@ -167,3 +167,19 @@ test("札のモーダルを開いても、CSP に違反せず、幅360px の画�
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(360);
   expect(await page.evaluate("window.violations")).toEqual([]);
 });
+
+test("手札置き場の鍋のイラストを、CSP に違反せず読み込める", async ({ page }) => {
+  await collectCspViolations(page);
+  await mockLoggedInSession(page);
+  await page.route(/\/api\/cards/, (route) =>
+    route.fulfill({ json: { cards: [], nextCursor: null, total: 0 } }),
+  );
+  await page.goto("/");
+
+  await expect(page.locator('img[src="/pot.svg"]')).toBeVisible();
+
+  expect(
+    await page.evaluate("document.querySelector('img[src=\"/pot.svg\"]').naturalWidth"),
+  ).toBeGreaterThan(0);
+  expect(await page.evaluate("window.violations")).toEqual([]);
+});

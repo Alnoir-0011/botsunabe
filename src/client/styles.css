@@ -6,4 +6,25 @@
   --font-login: "Google Sans", "Zen Kaku Gothic New", sans-serif;
   --color-surface: #fdf8f0;
   --color-ink: #2b2320;
+  --color-card: #ffffff;
+  --color-card-ink: #2b2320;
+  --color-card-muted: #5a4a3e;
+  --color-card-action: #8a3b22;
+  --color-accent: #e8763a;
+  --color-accent-ink: #2b2320;
+}
+
+/* card を surface と同じ向きに暗くしないのは、参考にしたデザインが、暗い背景の上にクリーム色のカードを置いているため。
+   入力欄も card の色なので、ダークでも文字色は card-ink（暗い色）のままにする */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-surface: #241b16;
+    --color-ink: #f3ede4;
+    --color-card: #f3ede4;
+    --color-card-ink: #241b16;
+  }
+}
+
+:root {
+  color-scheme: light dark;
 }

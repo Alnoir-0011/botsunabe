@@ -68,10 +68,13 @@ test("保護対象の画面から始めて失敗すると、戻り先を持っ�
 });
 
 test("身に覚えのないコールバックを開いても、ログインされない", async ({ page }) => {
+  // goto の前に待ち始めるのは、応答が先に済んでいると、ボタンが無い理由を、ログインされていないからと言い切れないため
+  const sessionResponse = page.waitForResponse(/\/api\/auth\/get-session/);
   await page.goto("/api/auth/callback/github?code=forged&state=forged");
 
   await expect(page.getByRole("region", { name: "通知" })).toContainText(
     "ログインできませんでした",
   );
-  await expect(page.getByRole("button", { name: "ログアウト" })).toHaveCount(0);
+  expect(await (await sessionResponse).json()).toBeNull();
+  await expect(page.getByRole("banner").getByRole("button")).toHaveCount(0);
 });

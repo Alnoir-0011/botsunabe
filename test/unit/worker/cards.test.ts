@@ -25,7 +25,7 @@ async function createCard(cookie: string, body: object = validCard) {
 
 async function list(cookie: string, query = "") {
   const response = await request(cookie, query);
-  return response.json<{ cards: Card[]; nextCursor: string | null }>();
+  return response.json<{ cards: Card[]; nextCursor: string | null; total: number }>();
 }
 
 const cardRows = () => env.DB.prepare("SELECT title, description, reason FROM card").all();
@@ -159,6 +159,64 @@ describe("札の一覧", () => {
     }
 
     expect((await list(taro)).nextCursor).toBeNull();
+  });
+
+  it("1ページ目に、自分の札の総数を total で返す", async () => {
+    for (let i = 0; i < 25; i++) {
+      await createCard(taro);
+    }
+
+    const first = await list(taro);
+
+    expect(first.total).toBe(25);
+  });
+
+  it("cursor 付きの2ページ目にも、1ページ目と同じ総数を total で返す", async () => {
+    for (let i = 0; i < 25; i++) {
+      await createCard(taro);
+    }
+    const first = await list(taro);
+
+    const second = await list(taro, `?cursor=${first.nextCursor}`);
+
+    expect(second.total).toBe(25);
+  });
+
+  it("total に、他人の札を数えない", async () => {
+    await createCard(taro);
+    await createCard(taro);
+    await createCard(hanako);
+
+    const { total } = await list(taro);
+
+    expect(total).toBe(2);
+  });
+
+  it("札が1件もないときは、total が 0 で、cards は空、nextCursor は null", async () => {
+    const body = await list(taro);
+
+    expect(body).toEqual({ cards: [], nextCursor: null, total: 0 });
+  });
+
+  it("札を作成して取り直すと、total が1増える", async () => {
+    await createCard(taro);
+    const before = await list(taro);
+
+    await createCard(taro);
+    const after = await list(taro);
+
+    expect(after.total - before.total).toBe(1);
+  });
+
+  it("札を削除して取り直すと、total が1減る", async () => {
+    const created = await createCard(taro);
+    await createCard(taro);
+    const before = await list(taro);
+
+    await request(taro, `/${created.id}`, { method: "DELETE" });
+    const after = await list(taro);
+
+    expect(before.total - after.total).toBe(1);
   });
 
   it("同じミリ秒に作った札も、取りこぼさず重複しない", async () => {

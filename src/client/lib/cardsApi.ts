@@ -2,7 +2,9 @@ import type { CardInput } from "../../shared/card.ts";
 
 export type Card = CardInput & { id: string };
 
-export type CardsPage = { cards: Card[]; nextCursor: string | null };
+export type CardsPage = { cards: Card[]; nextCursor: string | null; total: number };
+
+export const sessionExpiredMessage = "ログインが切れました。ログインし直してください。";
 
 export class CardsApiError extends Error {
   readonly status: number;

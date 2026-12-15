@@ -7,6 +7,7 @@ import {
   refetchSession,
 } from "@test/client/authClient.ts";
 import { findToast, toastRegion } from "@test/client/toast.ts";
+import { chooseMenuItem, openUserMenu } from "@test/client/userMenu.ts";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { App } from "@/client/App.tsx";
@@ -36,7 +37,8 @@ describe("設定", () => {
     logInAs("Taro");
     await renderAt("/", "手札置き場");
 
-    fireEvent.click(within(screen.getByRole("banner")).getByRole("link", { name: "Taro（設定）" }));
+    await openUserMenu();
+    chooseMenuItem("設定");
 
     expect(await screen.findByRole("heading", { level: 1, name: "設定" })).toBeInTheDocument();
   });

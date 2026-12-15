@@ -6,6 +6,7 @@ import {
   logInAs,
   rejectGetSession,
 } from "@test/client/authClient.ts";
+import { logOut } from "@test/client/userMenu.ts";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "@/client/App.tsx";
@@ -191,7 +192,7 @@ describe("自分でログアウトしたとき", () => {
     const router = renderAt("/history/example");
     await screen.findByRole("heading", { level: 1, name: "鍋の記録" });
 
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    await logOut();
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
     await act(async () => {

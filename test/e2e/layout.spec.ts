@@ -37,3 +37,23 @@ for (const path of protectedPaths) {
     await expect(page).toHaveURL(new RegExp(`${path === "/" ? "/$" : path}$`));
   });
 }
+
+test.describe("配色は、端末の設定に従う", () => {
+  async function backgroundOf(page: Page) {
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    return page.evaluate("getComputedStyle(document.querySelector('#root > div')).backgroundColor");
+  }
+
+  test("ライトの設定なら、明るい背景になる", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+
+    expect(await backgroundOf(page)).toBe("rgb(253, 248, 240)");
+  });
+
+  test("ダークの設定なら、暗い背景になる", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+
+    expect(await backgroundOf(page)).toBe("rgb(36, 27, 22)");
+  });
+});

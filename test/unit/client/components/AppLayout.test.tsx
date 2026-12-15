@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-router";
 import { authClient, finishSessionCheckLoggedOut, logInAs } from "@test/client/authClient.ts";
 import { findToast, toastRegion } from "@test/client/toast.ts";
+import { chooseMenuItem, closeUserMenu, logOut, openUserMenu } from "@test/client/userMenu.ts";
 import {
   act,
   fireEvent,
@@ -41,6 +42,8 @@ async function renderLayout() {
 
 const logoutFailureMessage = "ログアウトできませんでした。もう一度お試しください。";
 
+const logoutItem = () => screen.getByRole("menuitem", { name: "ログアウト" });
+
 describe("画面の上部", () => {
   beforeEach(() => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -50,10 +53,10 @@ describe("画面の上部", () => {
     vi.restoreAllMocks();
   });
 
-  it("未ログインなら、ログアウトを出さない", async () => {
+  it("未ログインなら、ユーザーメニューを出さない", async () => {
     await renderLayout();
 
-    expect(screen.queryByRole("button", { name: "ログアウト" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("banner")).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("ログイン中は、表示名を出す", async () => {
@@ -64,12 +67,28 @@ describe("画面の上部", () => {
     expect(screen.getByRole("banner")).toHaveTextContent("Taro");
   });
 
+  it("ヘッダーに、名前が「没鍋-ボツナベ-」のリンクを1つだけ出す", async () => {
+    await renderLayout();
+
+    expect(
+      within(screen.getByRole("banner")).getAllByRole("link", { name: "没鍋-ボツナベ-" }),
+    ).toHaveLength(1);
+  });
+
+  it("「没鍋-ボツナベ-」のリンクは、トップ（/）へ移る", async () => {
+    await renderLayout();
+
+    expect(
+      within(screen.getByRole("banner")).getByRole("link", { name: "没鍋-ボツナベ-" }),
+    ).toHaveAttribute("href", "/");
+  });
+
   it("ログアウトの前に確認し、取りやめたらログインしたままにする", async () => {
     vi.mocked(window.confirm).mockReturnValue(false);
     logInAs("Taro");
     const queryClient = await renderLayout();
 
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    await logOut();
 
     expect(window.confirm).toHaveBeenCalledWith("ログアウトしますか？");
     expect(authClient.signOut).not.toHaveBeenCalled();
@@ -80,7 +99,7 @@ describe("画面の上部", () => {
     logInAs("Taro");
     const queryClient = await renderLayout();
 
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    await logOut();
 
     expect(authClient.signOut).toHaveBeenCalled();
     await waitFor(() => expect(queryClient.getQueryData(["cards"])).toBeUndefined());
@@ -101,7 +120,7 @@ describe("画面の上部", () => {
       failSignOut();
       await renderLayout();
 
-      fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+      await logOut();
 
       expect(await findToast(logoutFailureMessage)).toBeInTheDocument();
     });
@@ -111,7 +130,7 @@ describe("画面の上部", () => {
       failSignOut();
       await renderLayout();
 
-      fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+      await logOut();
       await findToast(logoutFailureMessage);
 
       expect(screen.getAllByRole("alert")).toHaveLength(1);
@@ -123,7 +142,7 @@ describe("画面の上部", () => {
       failSignOut();
       await renderLayout();
 
-      fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+      await logOut();
       await findToast(logoutFailureMessage);
 
       expect(screen.getByRole("banner")).not.toHaveTextContent(logoutFailureMessage);
@@ -134,7 +153,7 @@ describe("画面の上部", () => {
       failSignOut();
       const queryClient = await renderLayout();
 
-      fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+      await logOut();
       await findToast(logoutFailureMessage);
 
       expect(queryClient.getQueryData(["cards"])).toEqual(["前のユーザーの札"]);
@@ -144,13 +163,16 @@ describe("画面の上部", () => {
       logInAs("Taro");
       failSignOut();
       await renderLayout();
-      fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+      await logOut();
       await findToast(logoutFailureMessage);
-      await waitFor(() => expect(screen.getByRole("button", { name: "ログアウト" })).toBeEnabled());
+      await openUserMenu();
+      await waitFor(() => expect(logoutItem()).not.toHaveAttribute("aria-disabled", "true"));
 
-      fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+      chooseMenuItem("ログアウト");
       await waitFor(() => expect(authClient.signOut).toHaveBeenCalledTimes(2));
-      await waitFor(() => expect(screen.getByRole("button", { name: "ログアウト" })).toBeEnabled());
+      await openUserMenu();
+      await waitFor(() => expect(logoutItem()).not.toHaveAttribute("aria-disabled", "true"));
+      await closeUserMenu();
 
       expect(within(toastRegion()).getAllByText(logoutFailureMessage)).toHaveLength(1);
       expect(screen.getAllByRole("alert")).toHaveLength(1);
@@ -162,9 +184,10 @@ describe("画面の上部", () => {
     authClient.signOut.mockReturnValue(new Promise(() => {}));
     await renderLayout();
 
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    await logOut();
+    await openUserMenu();
 
-    expect(screen.getByRole("button", { name: "ログアウト" })).toBeDisabled();
+    expect(logoutItem()).toHaveAttribute("aria-disabled", "true");
   });
 
   it.each([
@@ -293,10 +316,11 @@ describe("トーストの表示場所", () => {
     logInAs("Taro");
     authClient.signOut.mockResolvedValue({ error: { status: 500 } });
     await renderLayout();
+    await openUserMenu();
     vi.useFakeTimers();
     showToast(toastMessage);
 
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    chooseMenuItem("ログアウト");
     await advanceClock(1000);
 
     expect(screen.getByText(toastMessage)).toBeInTheDocument();
@@ -340,7 +364,7 @@ describe("ログアウト成功のトースト", () => {
     logInAs("Taro");
     await renderLayout();
 
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    await logOut();
 
     expect(await findToast(logoutSuccessMessage)).toBeInTheDocument();
   });
@@ -348,8 +372,9 @@ describe("ログアウト成功のトースト", () => {
   it("そのあとセッションが未ログインに変わっても、成功のトーストを残す", async () => {
     logInAs("Taro");
     await renderLayout();
+    await openUserMenu();
     vi.useFakeTimers();
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    chooseMenuItem("ログアウト");
     await advanceClock(1000);
 
     act(() => finishSessionCheckLoggedOut());
@@ -361,8 +386,9 @@ describe("ログアウト成功のトースト", () => {
   it("ログアウトに成功したあとから、セッションが未ログインに変わるまでの間に出たトーストは、未ログインに変わったときに消し、成功のトーストだけを残す", async () => {
     logInAs("Taro");
     await renderLayout();
+    await openUserMenu();
     vi.useFakeTimers();
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    chooseMenuItem("ログアウト");
     await advanceClock(1000);
     showToast(toastMessage);
 
@@ -377,8 +403,9 @@ describe("ログアウト成功のトースト", () => {
     logInAs("Taro");
     const finishSignOut = holdSignOut();
     await renderLayout();
+    await openUserMenu();
     vi.useFakeTimers();
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    chooseMenuItem("ログアウト");
 
     act(() => finishSessionCheckLoggedOut());
     finishSignOut();
@@ -390,10 +417,11 @@ describe("ログアウト成功のトースト", () => {
   it("ログアウト前から出ていたほかのトーストは、ログアウトに成功したら消す", async () => {
     logInAs("Taro");
     await renderLayout();
+    await openUserMenu();
     vi.useFakeTimers();
     showToast(toastMessage);
 
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    chooseMenuItem("ログアウト");
     await advanceClock(1000);
 
     expect(screen.queryByText(toastMessage)).not.toBeInTheDocument();
@@ -403,9 +431,10 @@ describe("ログアウト成功のトースト", () => {
     logInAs("Taro");
     authClient.signOut.mockResolvedValue({ error: { status: 500 } });
     await renderLayout();
+    await openUserMenu();
     vi.useFakeTimers();
 
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    chooseMenuItem("ログアウト");
     await advanceClock(1000);
 
     expect(screen.queryByText(logoutSuccessMessage)).not.toBeInTheDocument();
@@ -423,8 +452,9 @@ describe("ログアウト成功のトースト", () => {
     async (_name, changes) => {
       logInAs("Taro");
       await renderLayout();
+      await openUserMenu();
       vi.useFakeTimers();
-      fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+      chooseMenuItem("ログアウト");
       await advanceClock(1000);
 
       for (const change of changes) {
@@ -439,8 +469,9 @@ describe("ログアウト成功のトースト", () => {
   it("ログアウトで未ログインになったあと、再ログインして期限切れになったら、そのとき出ていたトーストを消す", async () => {
     logInAs("Taro");
     await renderLayout();
+    await openUserMenu();
     vi.useFakeTimers();
-    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    chooseMenuItem("ログアウト");
     await advanceClock(1000);
     act(() => finishSessionCheckLoggedOut());
     act(() => logInAs("Taro"));

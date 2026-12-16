@@ -1,9 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { topHeadingName } from "../support/client/topScreen.ts";
 
-test("未ログインでトップ画面を開くと、ログイン画面が表示される", async ({ page }) => {
+test("未ログインでトップ画面を開くと、ログイン画面へ移らず、トップが表示される", async ({
+  page,
+}) => {
   await page.goto("/");
 
-  await expect(page.getByRole("heading", { level: 1, name: "ログイン" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: topHeadingName })).toBeVisible();
 });
 
 test("API 以外のパスを直接開いても、その経路の画面が表示される", async ({ page }) => {

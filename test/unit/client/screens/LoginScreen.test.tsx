@@ -32,7 +32,7 @@ describe("ログイン", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
-  it("ログインしたら、手札置き場へ戻る", async () => {
+  it("ログインしたら、トップへ戻る", async () => {
     await renderAt("/login");
 
     fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));

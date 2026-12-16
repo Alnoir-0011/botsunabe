@@ -1,10 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
+import { topHeadingName } from "../support/client/topScreen.ts";
 import { stubLoggedInSession, stubSessionCheckFailure } from "./support/stubSession.ts";
 
 const loginHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "ログイン" });
 
 test.describe("未ログイン", () => {
-  for (const path of ["/", "/settings", "/history", "/history/example", "/pots/new"]) {
+  for (const path of ["/cards", "/settings", "/history", "/history/example", "/pots/new"]) {
     test(`${path} を開くと、ログイン画面へ移り、戻り先に元のパスを持つ`, async ({
       page,
       baseURL,
@@ -61,21 +62,21 @@ test.describe("ログイン中", () => {
     await expect(page).toHaveURL(`${baseURL}/history/example?x=1`);
   });
 
-  test("ログイン画面を戻り先なしで開くと、手札置き場へ移る", async ({ page, baseURL }) => {
+  test("ログイン画面を戻り先なしで開くと、トップへ移る", async ({ page, baseURL }) => {
     await stubLoggedInSession(page);
 
     await page.goto("/login");
 
-    await expect(page.getByRole("heading", { level: 1, name: "手札置き場" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: topHeadingName })).toBeVisible();
     await expect(page).toHaveURL(`${baseURL}/`);
   });
 
-  test("不正な戻り先は、外部へ移らず手札置き場へ移る", async ({ page, baseURL }) => {
+  test("不正な戻り先は、外部へ移らずトップへ移る", async ({ page, baseURL }) => {
     await stubLoggedInSession(page);
 
     await page.goto("/login?returnTo=%2F%2Fevil.example");
 
-    await expect(page.getByRole("heading", { level: 1, name: "手札置き場" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: topHeadingName })).toBeVisible();
     await expect(page).toHaveURL(`${baseURL}/`);
   });
 });

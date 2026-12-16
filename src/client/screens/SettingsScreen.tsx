@@ -97,7 +97,7 @@ export function SettingsScreen() {
         }
       </SessionGate>
       <p className="mt-6">
-        <Link to="/" className="underline">
+        <Link to="/cards" className="underline">
           手札置き場へ
         </Link>
       </p>

@@ -102,7 +102,7 @@ afterEach(() => {
 });
 
 async function renderStash() {
-  const router = createAppRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  const router = createAppRouter(createMemoryHistory({ initialEntries: ["/cards"] }));
   render(<App router={router} />);
   await screen.findByRole("heading", { level: 1, name: "手札置き場" });
   return router;

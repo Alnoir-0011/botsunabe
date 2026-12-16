@@ -9,9 +9,10 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as LoginRouteImport } from './routes/login'
-import { Route as AuthedIndexRouteImport } from './routes/_authed.index'
+import { Route as AuthedCardsRouteImport } from './routes/_authed.cards'
 import { Route as AuthedSettingsRouteImport } from './routes/_authed.settings'
 import { Route as JoinInviteTokenRouteImport } from './routes/join.$inviteToken'
 import { Route as PotsPotIdRouteImport } from './routes/pots.$potId'
@@ -21,6 +22,11 @@ import { Route as AuthedPotsNewRouteImport } from './routes/_authed.pots.new'
 import { Route as PotsPotIdIndexRouteImport } from './routes/pots.$potId.index'
 import { Route as PotsPotIdRegisterRouteImport } from './routes/pots.$potId.register'
 
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthedRoute = AuthedRouteImport.update({
   id: '/_authed',
   getParentRoute: () => rootRouteImport,
@@ -30,9 +36,9 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AuthedIndexRoute = AuthedIndexRouteImport.update({
-  id: '/',
-  path: '/',
+const AuthedCardsRoute = AuthedCardsRouteImport.update({
+  id: '/cards',
+  path: '/cards',
   getParentRoute: () => AuthedRoute,
 } as any)
 const AuthedSettingsRoute = AuthedSettingsRouteImport.update({
@@ -77,8 +83,9 @@ const PotsPotIdRegisterRoute = PotsPotIdRegisterRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof AuthedIndexRoute
+  '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/cards': typeof AuthedCardsRoute
   '/settings': typeof AuthedSettingsRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
   '/pots/$potId': typeof PotsPotIdRouteWithChildren
@@ -89,10 +96,11 @@ export interface FileRoutesByFullPath {
   '/pots/$potId/': typeof PotsPotIdIndexRoute
 }
 export interface FileRoutesByTo {
+  '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/cards': typeof AuthedCardsRoute
   '/settings': typeof AuthedSettingsRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
-  '/': typeof AuthedIndexRoute
   '/history/$recordId': typeof AuthedHistoryRecordIdRoute
   '/pots/new': typeof AuthedPotsNewRoute
   '/pots/$potId/register': typeof PotsPotIdRegisterRoute
@@ -101,12 +109,13 @@ export interface FileRoutesByTo {
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/': typeof IndexRoute
   '/_authed': typeof AuthedRouteWithChildren
   '/login': typeof LoginRoute
+  '/_authed/cards': typeof AuthedCardsRoute
   '/_authed/settings': typeof AuthedSettingsRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
   '/pots/$potId': typeof PotsPotIdRouteWithChildren
-  '/_authed/': typeof AuthedIndexRoute
   '/_authed/history/$recordId': typeof AuthedHistoryRecordIdRoute
   '/_authed/pots/new': typeof AuthedPotsNewRoute
   '/pots/$potId/register': typeof PotsPotIdRegisterRoute
@@ -118,6 +127,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/cards'
     | '/settings'
     | '/join/$inviteToken'
     | '/pots/$potId'
@@ -128,10 +138,11 @@ export interface FileRouteTypes {
     | '/pots/$potId/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/'
     | '/login'
+    | '/cards'
     | '/settings'
     | '/join/$inviteToken'
-    | '/'
     | '/history/$recordId'
     | '/pots/new'
     | '/pots/$potId/register'
@@ -139,12 +150,13 @@ export interface FileRouteTypes {
     | '/pots/$potId'
   id:
     | '__root__'
+    | '/'
     | '/_authed'
     | '/login'
+    | '/_authed/cards'
     | '/_authed/settings'
     | '/join/$inviteToken'
     | '/pots/$potId'
-    | '/_authed/'
     | '/_authed/history/$recordId'
     | '/_authed/pots/new'
     | '/pots/$potId/register'
@@ -153,6 +165,7 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  IndexRoute: typeof IndexRoute
   AuthedRoute: typeof AuthedRouteWithChildren
   LoginRoute: typeof LoginRoute
   JoinInviteTokenRoute: typeof JoinInviteTokenRoute
@@ -161,6 +174,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_authed': {
       id: '/_authed'
       path: ''
@@ -175,11 +195,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_authed/': {
-      id: '/_authed/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof AuthedIndexRouteImport
+    '/_authed/cards': {
+      id: '/_authed/cards'
+      path: '/cards'
+      fullPath: '/cards'
+      preLoaderRoute: typeof AuthedCardsRouteImport
       parentRoute: typeof AuthedRoute
     }
     '/_authed/settings': {
@@ -242,16 +262,16 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthedRouteChildren {
+  AuthedCardsRoute: typeof AuthedCardsRoute
   AuthedSettingsRoute: typeof AuthedSettingsRoute
-  AuthedIndexRoute: typeof AuthedIndexRoute
   AuthedHistoryRecordIdRoute: typeof AuthedHistoryRecordIdRoute
   AuthedPotsNewRoute: typeof AuthedPotsNewRoute
   AuthedHistoryIndexRoute: typeof AuthedHistoryIndexRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
+  AuthedCardsRoute: AuthedCardsRoute,
   AuthedSettingsRoute: AuthedSettingsRoute,
-  AuthedIndexRoute: AuthedIndexRoute,
   AuthedHistoryRecordIdRoute: AuthedHistoryRecordIdRoute,
   AuthedPotsNewRoute: AuthedPotsNewRoute,
   AuthedHistoryIndexRoute: AuthedHistoryIndexRoute,
@@ -275,6 +295,7 @@ const PotsPotIdRouteWithChildren = PotsPotIdRoute._addFileChildren(
 )
 
 const rootRouteChildren: RootRouteChildren = {
+  IndexRoute: IndexRoute,
   AuthedRoute: AuthedRouteWithChildren,
   LoginRoute: LoginRoute,
   JoinInviteTokenRoute: JoinInviteTokenRoute,

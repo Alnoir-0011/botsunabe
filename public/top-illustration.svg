@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="40 15 480 530" width="480" height="530" role="img" aria-label="裏向きの札が湯気の立つ土鍋に落ちていく絵">
+<defs><path id="question" d="M48.10 44.82Q53.04 44.82 57.23 46.48Q61.42 48.14 63.86 51.11Q66.30 54.07 66.30 57.92L66.30 57.92Q66.30 61.04 64.80 63.28Q63.29 65.51 60.95 66.92L60.95 66.92L58.19 68.48Q55.96 69.72 55.23 70.19L55.23 70.19Q54.03 70.92 53.56 71.80Q53.10 72.69 53.10 73.88L53.10 73.88L41.19 73.88Q41.19 69.93 43.06 67.25Q44.93 64.58 49.35 62.60L49.35 62.60Q51.33 61.72 52.24 60.65Q53.15 59.58 53.15 58.23L53.15 58.23Q53.15 56.72 51.72 55.63Q50.29 54.54 48.10 54.54L48.10 54.54Q45.14 54.54 43.50 56.00Q41.86 57.45 41.86 60.10L41.86 60.10Q41.86 61.14 42.18 62.50L42.18 62.50Q38.02 61.30 29.75 61.30L29.75 61.30Q29.70 60.83 29.70 60L29.70 60Q29.70 55.63 32.01 52.17Q34.32 48.72 38.51 46.77Q42.70 44.82 48.10 44.82L48.10 44.82ZM53.15 77.78L53.15 87.04L41.08 87.04L41.08 77.78L53.15 77.78Z"></path></defs>
+<ellipse cx="280" cy="500" rx="210" ry="34" fill="#E8763A" opacity="0.22"></ellipse>
+<path d="M200 500 Q212 470 226 500 Z M262 504 Q280 458 298 504 Z M334 500 Q348 472 362 500 Z" fill="#E8763A" opacity="0.85"></path>
+<path d="M92 340 Q92 478 280 478 Q468 478 468 340 Z" fill="#3B2B22" stroke="#6B4E3D" stroke-width="4"></path>
+<path d="M120 380 Q280 420 440 380" fill="none" stroke="#6B4E3D" stroke-width="3" opacity="0.7"></path>
+<ellipse cx="76" cy="350" rx="26" ry="14" fill="#3B2B22" stroke="#6B4E3D" stroke-width="4"></ellipse>
+<ellipse cx="484" cy="350" rx="26" ry="14" fill="#3B2B22" stroke="#6B4E3D" stroke-width="4"></ellipse>
+<ellipse cx="280" cy="340" rx="190" ry="40" fill="#2A1E18" stroke="#7A5A47" stroke-width="4"></ellipse>
+<g transform="translate(236 252) rotate(-6)">
+<rect x="0" y="0" width="96" height="110" rx="12" fill="#E8763A"></rect>
+<rect x="10" y="10" width="76" height="90" rx="8" fill="none" stroke="#17120F" stroke-width="3"></rect>
+</g>
+<ellipse cx="280" cy="344" rx="164" ry="28" fill="#0B0907"></ellipse>
+<path d="M210 320 C190 280 236 260 214 216 C196 180 230 160 222 128" fill="none" stroke="#F3EDE4" stroke-width="7" stroke-linecap="round" opacity="0.35"></path>
+<path d="M290 316 C312 270 268 246 292 200 C312 162 282 138 296 100" fill="none" stroke="#F3EDE4" stroke-width="7" stroke-linecap="round" opacity="0.28"></path>
+<path d="M360 322 C380 286 342 262 362 226" fill="none" stroke="#F3EDE4" stroke-width="7" stroke-linecap="round" opacity="0.3"></path>
+<g transform="translate(118 96) rotate(-18)">
+<rect x="0" y="0" width="96" height="134" rx="12" fill="#E8763A"></rect>
+<rect x="10" y="10" width="76" height="114" rx="8" fill="none" stroke="#17120F" stroke-width="3"></rect>
+<use href="#question" fill="#17120F"></use>
+</g>
+<g transform="translate(250 30) rotate(7)">
+<rect x="0" y="0" width="96" height="134" rx="12" fill="#E8763A"></rect>
+<rect x="10" y="10" width="76" height="114" rx="8" fill="none" stroke="#17120F" stroke-width="3"></rect>
+<use href="#question" fill="#17120F"></use>
+</g>
+<g transform="translate(372 120) rotate(24)">
+<rect x="0" y="0" width="96" height="134" rx="12" fill="#E8763A"></rect>
+<rect x="10" y="10" width="76" height="114" rx="8" fill="none" stroke="#17120F" stroke-width="3"></rect>
+<use href="#question" fill="#17120F"></use>
+</g>
+</svg>

@@ -122,7 +122,8 @@ pnpm run db:generate
 
 | 画面 | 経路 |
 | --- | --- |
-| S-01 手札置き場 | `/` |
+| トップ | `/`（未ログインでも開ける） |
+| S-01 手札置き場 | `/cards` |
 | S-02 没鍋を開く | `/pots/new` |
 | S-03 参加 | `/join/$inviteToken` |
 | S-04〜S-07 鍋の部屋 | `/pots/$potId`（`PotRoom` が段階で切り替える） |
@@ -140,8 +141,11 @@ pnpm run db:generate
 - 戻り先 `returnTo` は、`/login` の `validateSearch` で `src/client/lib/parseReturnTo.ts` を通します。同じオリジンのパス（検索とハッシュを含む）だけを通し、`//`、`\`、外部の URL、制御文字（C0・C1）、パス部分の `%2F` と `%5C`、`/login` 自身、`/api` 以下は、黙って `/` にします。移動を繰り返さないためと、Worker の経路へ移らないためです。`.` や `..` で解決すると別のパスになる値（`/x/../api/…`）も `/` にします。大文字小文字は区別せずに `/login` と `/api` を判定します（ルーターの一致が区別しないため）。`\` や `%2F` を捨てるのは、better-auth の `callbackURL` の検査が `403` にし、そのリンクからログインできなくなるためです
 - ログインの失敗の戻り先（`errorCallbackURL`）は `/login?returnTo=<エンコード済み>` です（`returnTo` が `/` のときは `/login`）。保護対象の画面を指すと、`/login` への移動で `?error=` が消え、失敗が伝わらないためです。better-auth が戻り先を決められないときの `onAPIError.errorURL` も `/login` です。失敗はこれまでどおり、トーストで伝えます
 - 保護対象の画面を開いたまま、期限切れや別のタブでのログアウトで未ログインに変わったときは、`useResetCacheOnUserChange` が `router.invalidate()` を呼び、`beforeLoad` を動かし直して `/login?returnTo=<現在地>` へ移します。`beforeLoad` は移動のときにしか動かないためです。自分でログアウトしたとき（`UserMenu`）は、保護対象の画面にいれば、戻り先を付けずに `/login` へ移します。共用の端末で次にログインする人を、前の人が見ていた画面へ移さないためです。なお、`invalidate()` は `_authed` の外の経路の `beforeLoad` も動かし直すので、鍋との接続を親の経路に持たせるとき（#8）は、未ログインへの変化で接続が張り直されないかを確かめます
-- `/` が未ログインでは `/login` へ移るので、アプリを開いた未ログインの人は、最初にログイン画面を見ます。画面を移すだけではデータは守れません。データの保護は、サーバー側の `requireUser`（未ログインは `401`）で行います
-- `SessionGate` は、`useSession` の確認中と確認失敗の表示のために残しています（設定の `SettingsScreen`）。`beforeLoad` で確かめたあとでも、`useSession` の取得が終わるまでは、セッションの値がありません
+- トップ（`/`、`RootScreen`）は `_authed` の外で、未ログインでも開けます。保護対象の画面（`/cards` など）を未ログインで開くと `/login` へ移ります。画面を移すだけではデータは守れません。データの保護は、サーバー側の `requireUser`（未ログインは `401`）で行います
+- トップのログイン状態は `SessionGate` で取ります。確認中と確認失敗の表示は、画面下に固定したボタンのうち、ログイン状態で変わる分（札を見る、履歴を見る、ログイン、注記）だけを置き換え、見出し・遊び方・イラスト・「没鍋を開く」は出したままにします。「没鍋を開く」を `SessionGate` の外に置くのは、ログイン状態に関係なく同じリンクで、確認中や確認失敗でも押せるようにするためです（押した先の `_authed` が、ログイン状態を確かめ直します）。ボタンは、ログイン中が「没鍋を開く」「札を見る」（`/cards`）「履歴を見る」（`/history`）、未ログインが「没鍋を開く」「ログイン」と注記です。固定のボタンの入れ物は `FixedActionBar`（S-01 と共通）で、上端は、スクロール中の本文が急に切れて見えないよう、グラデーションでぼかします。未ログインで「没鍋を開く」を押すと、S-02 が `_authed` の子なので、`/login?returnTo=/pots/new` へ移ります（ゲストが奉行になれるかは、S-02 を実装するときに決めます）。固定のボタンが遊び方を覆わないよう、本文の下に `h-44` の余白を取ります（E2E の `test/e2e/top.spec.ts` が、幅 360px で確かめます）
+- 参考デザインの右上の「ぼつなべ」は出していません。ヘッダーは全画面共通の `AppLayout` のままです
+- トップの見出し（h1）が `font-display`（Dela Gothic One）でなく、本文フォントの太字（700）なのは、参考デザインの見出しが、Dela Gothic One より細いゴシック体の太字のためです。参考デザインはもっと太く見えますが、Zen Kaku Gothic New は 400 と 700 だけを読み込んでいるので、ウェイトを足さずに 700 にしています
+- `SessionGate` は、`useSession` の確認中と確認失敗の表示のために残しています（設定の `SettingsScreen` と、トップの `RootScreen`）。`beforeLoad` で確かめたあとでも、`useSession` の取得が終わるまでは、セッションの値がありません
 - S-11 は、ヘッダーのユーザーメニュー（アバターと表示名を押すと開く）の「設定」から開きます。メニューには「設定」と「ログアウト」の2項目があります。アバターの頭文字は、表示名の先頭の書記素（`Intl.Segmenter`）です。コードポイントで切ると、ZWJ でつないだ絵文字や国旗が途中で切れるためです。選択中の項目は、背景を `card-action` で塗って文字を `card` 色にします（背景の薄い濃淡だけでは、キーボードで見分けられないため）。鍋の部屋から開くと部屋を離れるので、鍋との接続を作るときに扱いを決めます（#8）
 - `src/client/routeTree.gen.ts` は自動生成で、Git に入れます。手で書き換えません。経路を足したり消したりしたら、`pnpm run dev` か `pnpm run build` で生成し直してから `typecheck` します
 - S-08 を鍋の部屋の子の経路にしているのは、鍋が閉じる前に登録する必要があるためです。鍋との接続は、親の経路 `pots.$potId.tsx` で持ちます
@@ -167,6 +171,7 @@ pnpm run db:generate
 - 主な操作の色は `accent`（オレンジ。`#e8763a`）で、ライトとダークで同じです。その上の文字は `accent-ink` です
 - ログインのボタン（`LoginButtons`）は、ブランドガイドラインに合わせた固定の色で、ダークでも変えません
 - 鍋のイラスト（`public/pot.svg`）は、S-01 の見出しの右に出します。色は固定で、画面は `alt=""` の装飾として出します
+- トップの鍋のイラスト（`public/top-illustration.svg`）は、背景なしの素材を `bg-panel`（`#2c221b`）の角丸のパネルの中に出します。パネルの色は、ライトでもダークでも同じ固定色です（蒸気が明るい色で、ライトの背景色にすると鍋が見えなくなるため）。素材の `?` は、Dela Gothic One の字形をパスにしたものです（`<img>` で読む SVG は、自前で配信するフォントを使えないため）。生成元の記録（C2PA）のメタデータは外しています
 - E2E で、ライトとダークの背景色（`test/e2e/layout.spec.ts`）と、幅 360px でヘッダーが1行であること（`test/e2e/toast.spec.ts`）を確かめています
 
 #### トースト
@@ -331,7 +336,7 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 - ユーザーメニュー（Base UI の Menu）は、`test/support/client/userMenu.ts` の `openUserMenu()`、`chooseMenuItem()`、`logOut()` で操作します。メニューが開いている間は、Base UI の既定（モーダル）で、外側が `aria-hidden` になり、`role="alert"` などを探せなくなるため、探す前に `closeUserMenu()` で閉じます。`@testing-library/user-event` は入れていないので、`fireEvent.click` で開きます
 - 画面のテストでは、`authClient` を `test/support/client/authClient.ts` の偽物に差し替えています（`test/support/client/setup.ts`）。ログイン中の表示は `logInAs()` で作ります。`getSession()` も、同じ状態を返す偽物です。失敗は `failGetSession()`（`error` が返る）と `rejectGetSession()`（例外）で作ります。保護対象の画面は、未ログインでは `/login` へ移るので、テストでは先に `logInAs()` を呼びます
 - トーストの確認は、`test/support/client/toast.ts` の `toastRegion()` と `findToast()` を使います。`Toaster` は `cleanup()` でアンマウントされ、購読者のいない `toastManager` は何も保持しないため、テストの終了時にトーストを消す処理は要りません。`Toast.Close` は `aria-hidden` のことがあるため、フォーカスする前は、ロールではなく文字（「閉じる」）で探します
-- E2E では、`page.evaluate` に関数ではなく式の文字列を渡します（`locator.evaluate` に文字列の関数を渡すと `undefined` が返ります）。E2E は GitHub と Google の本物のログインを通せないので、ログイン成功のトーストは、ユニットテストで確かめます（E2E は、未ログインで `login=success` を開いても出ないことまで）。ログイン中の画面を E2E で確かめるときは、`page.route` で `/api/auth/get-session` を差し替えます（`test/e2e/support/stubSession.ts`）。未ログインのトップ画面は `/login` になるので、トーストの E2E は `/login?error=…` のように、ログインが要らない経路を開きます
+- E2E では、`page.evaluate` に関数ではなく式の文字列を渡します（`locator.evaluate` に文字列の関数を渡すと `undefined` が返ります）。E2E は GitHub と Google の本物のログインを通せないので、ログイン成功のトーストは、ユニットテストで確かめます（E2E は、未ログインで `login=success` を開いても出ないことまで）。ログイン中の画面を E2E で確かめるときは、`page.route` で `/api/auth/get-session` を差し替えます（`test/e2e/support/stubSession.ts`）。ログインが要る画面（`/cards` など）は、未ログインでは `/login` になるので、トーストの E2E は `/login?error=…` のように、ログインが要らない経路を開きます
 - Markdown は Biome の対象外です（`docs/` は Claude Docs の写しのため）
 
 ## 秘匿性のルール（必須）

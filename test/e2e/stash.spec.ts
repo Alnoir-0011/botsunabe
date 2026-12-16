@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }) => {
   await page.route(/\/api\/cards(\?.*)?$/, (route) =>
     route.fulfill({ json: { cards, nextCursor: null, total: cards.length } }),
   );
-  await page.goto("/");
+  await page.goto("/cards");
   await expect(page.getByRole("heading", { level: 1, name: "手札置き場" })).toBeVisible();
   await page.evaluate("document.fonts.ready.then(() => true)");
 });

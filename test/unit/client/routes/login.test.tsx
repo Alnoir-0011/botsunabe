@@ -1,5 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { failGetSession, logInAs, rejectGetSession } from "@test/client/authClient.ts";
+import { topHeadingName } from "@test/client/topScreen.ts";
 import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { App } from "@/client/App.tsx";
@@ -53,12 +54,12 @@ describe("/login（ログイン済み）", () => {
     });
   });
 
-  it("returnTo がなければ、/ へ移り、手札置き場の見出しを出す", async () => {
+  it("returnTo がなければ、/ へ移り、トップの見出しを出す", async () => {
     logInAs("Taro");
     const router = renderAt("/login");
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "手札置き場" }),
+      await screen.findByRole("heading", { level: 1, name: topHeadingName }),
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
   });
@@ -69,13 +70,13 @@ describe("/login（ログイン済み）", () => {
     { returnTo: "/login", encoded: "%2Flogin" },
     { returnTo: "/api/auth/get-session", encoded: "%2Fapi%2Fauth%2Fget-session" },
   ])(
-    "returnTo が不正な値 $returnTo なら、外部へは移らず / へ移り、手札置き場の見出しを出す",
+    "returnTo が不正な値 $returnTo なら、外部へは移らず / へ移り、トップの見出しを出す",
     async ({ encoded }) => {
       logInAs("Taro");
       const router = renderAt(`/login?returnTo=${encoded}`);
 
       expect(
-        await screen.findByRole("heading", { level: 1, name: "手札置き場" }),
+        await screen.findByRole("heading", { level: 1, name: topHeadingName }),
       ).toBeInTheDocument();
       expect(router.state.location.pathname).toBe("/");
     },

@@ -35,7 +35,7 @@ function save(name: string) {
 describe("設定", () => {
   it("ヘッダーの名前から開ける", async () => {
     logInAs("Taro");
-    await renderAt("/", "手札置き場");
+    await renderAt("/cards", "手札置き場");
 
     await openUserMenu();
     chooseMenuItem("設定");
@@ -47,7 +47,7 @@ describe("設定", () => {
     logInAs("Taro");
     await renderAt("/settings");
 
-    expect(screen.getByRole("link", { name: "手札置き場へ" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "手札置き場へ" })).toHaveAttribute("href", "/cards");
   });
 
   it("ログイン状態を確かめる間は、読み込み中と伝える", async () => {

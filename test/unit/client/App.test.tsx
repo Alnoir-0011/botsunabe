@@ -1,5 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { logInAs } from "@test/client/authClient.ts";
+import { topHeadingName } from "@test/client/topScreen.ts";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/client/App.tsx";
@@ -16,7 +17,8 @@ describe("App", () => {
   });
 
   it.each([
-    ["/", "手札置き場"],
+    ["/", topHeadingName],
+    ["/cards", "手札置き場"],
     ["/pots/new", "没鍋を開く"],
     ["/join/example-token", "参加"],
     ["/pots/example", "待合"],

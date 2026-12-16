@@ -2,13 +2,14 @@ import { expect, type Page, test } from "@playwright/test";
 import { stubLoggedInSession } from "./support/stubSession.ts";
 
 const publicPaths = [
+  "/",
   "/login",
   "/join/example",
   "/pots/example",
   "/pots/example/register",
   "/unknown",
 ];
-const protectedPaths = ["/", "/pots/new", "/history", "/history/example", "/settings"];
+const protectedPaths = ["/cards", "/pots/new", "/history", "/history/example", "/settings"];
 
 test.use({ viewport: { width: 360, height: 640 } });
 
@@ -30,11 +31,11 @@ for (const path of publicPaths) {
 
 // ログイン中で確かめるのは、未ログインでは /login へ移り、画面そのもののレイアウトを検査できないため
 for (const path of protectedPaths) {
-  test(`幅360px のログイン中の ${path} で横スクロールが出ない`, async ({ page }) => {
+  test(`幅360px のログイン中の ${path} で横スクロールが出ない`, async ({ page, baseURL }) => {
     await stubLoggedInSession(page);
 
     await expectNoHorizontalScroll(page, path);
-    await expect(page).toHaveURL(new RegExp(`${path === "/" ? "/$" : path}$`));
+    await expect(page).toHaveURL(`${baseURL}${path}`);
   });
 }
 

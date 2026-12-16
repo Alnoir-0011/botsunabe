@@ -12,6 +12,7 @@
   --color-card-action: #8a3b22;
   --color-accent: #e8763a;
   --color-accent-ink: #2b2320;
+  --color-panel: #2c221b;
 }
 
 /* card を surface と同じ向きに暗くしないのは、参考にしたデザインが、暗い背景の上にクリーム色のカードを置いているため。

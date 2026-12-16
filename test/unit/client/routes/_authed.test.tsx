@@ -39,7 +39,7 @@ describe("保護対象の画面（未ログイン）", () => {
 });
 
 const protectedScreens = [
-  { path: "/", returnTo: "/", heading: "手札置き場" },
+  { path: "/cards", returnTo: "/cards", heading: "手札置き場" },
   { path: "/settings", returnTo: "/settings", heading: "設定" },
   { path: "/history", returnTo: "/history", heading: "履歴" },
   {

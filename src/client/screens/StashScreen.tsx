@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { CardDialog, type CardDialogTarget } from "../components/CardDialog.tsx";
+import { FixedActionBar } from "../components/FixedActionBar.tsx";
 import { Spinner } from "../components/Spinner.tsx";
 import { authClient } from "../lib/authClient.ts";
 import {
@@ -188,16 +189,14 @@ function StashContent() {
       )}
       {/* 固定の入れ物を一覧の外に置くのは、一覧の末尾に置くと、札が増えるほど、押すまでにスクロールと「もっと見る」が要るため */}
       <div className="h-24" aria-hidden="true" />
-      <div className="fixed inset-x-0 bottom-0 z-10 bg-surface pt-3">
-        <div className="mx-auto max-w-2xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <Link
-            to="/pots/new"
-            className="block rounded-2xl bg-accent py-4 text-center text-xl font-bold text-accent-ink hover:brightness-110"
-          >
-            没鍋を開く
-          </Link>
-        </div>
-      </div>
+      <FixedActionBar>
+        <Link
+          to="/pots/new"
+          className="block rounded-2xl bg-accent py-4 text-center text-xl font-bold text-accent-ink hover:brightness-110"
+        >
+          没鍋を開く
+        </Link>
+      </FixedActionBar>
 
       <CardDialog target={target} onClose={() => setTarget(null)} />
     </>

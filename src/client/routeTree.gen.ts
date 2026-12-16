@@ -16,9 +16,9 @@ import { Route as AuthedCardsRouteImport } from './routes/_authed.cards'
 import { Route as AuthedSettingsRouteImport } from './routes/_authed.settings'
 import { Route as JoinInviteTokenRouteImport } from './routes/join.$inviteToken'
 import { Route as PotsPotIdRouteImport } from './routes/pots.$potId'
+import { Route as PotsNewRouteImport } from './routes/pots.new'
 import { Route as AuthedHistoryIndexRouteImport } from './routes/_authed.history.index'
 import { Route as AuthedHistoryRecordIdRouteImport } from './routes/_authed.history.$recordId'
-import { Route as AuthedPotsNewRouteImport } from './routes/_authed.pots.new'
 import { Route as PotsPotIdIndexRouteImport } from './routes/pots.$potId.index'
 import { Route as PotsPotIdRegisterRouteImport } from './routes/pots.$potId.register'
 
@@ -56,6 +56,11 @@ const PotsPotIdRoute = PotsPotIdRouteImport.update({
   path: '/pots/$potId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PotsNewRoute = PotsNewRouteImport.update({
+  id: '/pots/new',
+  path: '/pots/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthedHistoryIndexRoute = AuthedHistoryIndexRouteImport.update({
   id: '/history/',
   path: '/history/',
@@ -64,11 +69,6 @@ const AuthedHistoryIndexRoute = AuthedHistoryIndexRouteImport.update({
 const AuthedHistoryRecordIdRoute = AuthedHistoryRecordIdRouteImport.update({
   id: '/history/$recordId',
   path: '/history/$recordId',
-  getParentRoute: () => AuthedRoute,
-} as any)
-const AuthedPotsNewRoute = AuthedPotsNewRouteImport.update({
-  id: '/pots/new',
-  path: '/pots/new',
   getParentRoute: () => AuthedRoute,
 } as any)
 const PotsPotIdIndexRoute = PotsPotIdIndexRouteImport.update({
@@ -89,8 +89,8 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AuthedSettingsRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
   '/pots/$potId': typeof PotsPotIdRouteWithChildren
+  '/pots/new': typeof PotsNewRoute
   '/history/$recordId': typeof AuthedHistoryRecordIdRoute
-  '/pots/new': typeof AuthedPotsNewRoute
   '/pots/$potId/register': typeof PotsPotIdRegisterRoute
   '/history/': typeof AuthedHistoryIndexRoute
   '/pots/$potId/': typeof PotsPotIdIndexRoute
@@ -101,8 +101,8 @@ export interface FileRoutesByTo {
   '/cards': typeof AuthedCardsRoute
   '/settings': typeof AuthedSettingsRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
+  '/pots/new': typeof PotsNewRoute
   '/history/$recordId': typeof AuthedHistoryRecordIdRoute
-  '/pots/new': typeof AuthedPotsNewRoute
   '/pots/$potId/register': typeof PotsPotIdRegisterRoute
   '/history': typeof AuthedHistoryIndexRoute
   '/pots/$potId': typeof PotsPotIdIndexRoute
@@ -116,8 +116,8 @@ export interface FileRoutesById {
   '/_authed/settings': typeof AuthedSettingsRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
   '/pots/$potId': typeof PotsPotIdRouteWithChildren
+  '/pots/new': typeof PotsNewRoute
   '/_authed/history/$recordId': typeof AuthedHistoryRecordIdRoute
-  '/_authed/pots/new': typeof AuthedPotsNewRoute
   '/pots/$potId/register': typeof PotsPotIdRegisterRoute
   '/_authed/history/': typeof AuthedHistoryIndexRoute
   '/pots/$potId/': typeof PotsPotIdIndexRoute
@@ -131,8 +131,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/join/$inviteToken'
     | '/pots/$potId'
-    | '/history/$recordId'
     | '/pots/new'
+    | '/history/$recordId'
     | '/pots/$potId/register'
     | '/history/'
     | '/pots/$potId/'
@@ -143,8 +143,8 @@ export interface FileRouteTypes {
     | '/cards'
     | '/settings'
     | '/join/$inviteToken'
-    | '/history/$recordId'
     | '/pots/new'
+    | '/history/$recordId'
     | '/pots/$potId/register'
     | '/history'
     | '/pots/$potId'
@@ -157,8 +157,8 @@ export interface FileRouteTypes {
     | '/_authed/settings'
     | '/join/$inviteToken'
     | '/pots/$potId'
+    | '/pots/new'
     | '/_authed/history/$recordId'
-    | '/_authed/pots/new'
     | '/pots/$potId/register'
     | '/_authed/history/'
     | '/pots/$potId/'
@@ -170,6 +170,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   JoinInviteTokenRoute: typeof JoinInviteTokenRoute
   PotsPotIdRoute: typeof PotsPotIdRouteWithChildren
+  PotsNewRoute: typeof PotsNewRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -223,6 +224,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PotsPotIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/pots/new': {
+      id: '/pots/new'
+      path: '/pots/new'
+      fullPath: '/pots/new'
+      preLoaderRoute: typeof PotsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_authed/history/': {
       id: '/_authed/history/'
       path: '/history'
@@ -235,13 +243,6 @@ declare module '@tanstack/react-router' {
       path: '/history/$recordId'
       fullPath: '/history/$recordId'
       preLoaderRoute: typeof AuthedHistoryRecordIdRouteImport
-      parentRoute: typeof AuthedRoute
-    }
-    '/_authed/pots/new': {
-      id: '/_authed/pots/new'
-      path: '/pots/new'
-      fullPath: '/pots/new'
-      preLoaderRoute: typeof AuthedPotsNewRouteImport
       parentRoute: typeof AuthedRoute
     }
     '/pots/$potId/': {
@@ -265,7 +266,6 @@ interface AuthedRouteChildren {
   AuthedCardsRoute: typeof AuthedCardsRoute
   AuthedSettingsRoute: typeof AuthedSettingsRoute
   AuthedHistoryRecordIdRoute: typeof AuthedHistoryRecordIdRoute
-  AuthedPotsNewRoute: typeof AuthedPotsNewRoute
   AuthedHistoryIndexRoute: typeof AuthedHistoryIndexRoute
 }
 
@@ -273,7 +273,6 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedCardsRoute: AuthedCardsRoute,
   AuthedSettingsRoute: AuthedSettingsRoute,
   AuthedHistoryRecordIdRoute: AuthedHistoryRecordIdRoute,
-  AuthedPotsNewRoute: AuthedPotsNewRoute,
   AuthedHistoryIndexRoute: AuthedHistoryIndexRoute,
 }
 
@@ -300,6 +299,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   JoinInviteTokenRoute: JoinInviteTokenRoute,
   PotsPotIdRoute: PotsPotIdRouteWithChildren,
+  PotsNewRoute: PotsNewRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

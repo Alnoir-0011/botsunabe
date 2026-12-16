@@ -51,7 +51,7 @@ export function RootScreen() {
       <div className="h-44" aria-hidden="true" />
       <FixedActionBar>
         {/* 「没鍋を開く」を SessionGate の外に置くのは、ログイン状態に関係なく同じリンクで、確認中や確認失敗でも押せるようにするため。
-            押した先の `_authed` が、ログイン状態を確かめ直す */}
+            押した先の S-02 は未ログインでも開けるので、ログイン状態の確認を待つ必要がない */}
         <Link to="/pots/new" className={openPotClass}>
           没鍋を開く
         </Link>

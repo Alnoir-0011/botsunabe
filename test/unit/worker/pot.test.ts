@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import migrations from "@/worker/pot/migrations/migrations.js";
@@ -30,5 +30,135 @@ describe("Pot のマイグレーション", () => {
     });
 
     expect(applied).toEqual({ count: migrations.journal.entries.length });
+  });
+});
+
+describe("Pot を開く", () => {
+  const settings = { capacity: 4, rounds: 3, handSize: 3, drawnCards: "keep" } as const;
+  const host = { kind: "user", userId: "user-1", nickname: "Taro" } as const;
+
+  const potRows = (stub: ReturnType<typeof exports.Pot.getByName>) =>
+    runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec("SELECT COUNT(*) AS count FROM pot").one(),
+    );
+
+  it("開き済みの鍋は、もう一度開けない", async () => {
+    const stub = exports.Pot.getByName("open-twice");
+    expect(await stub.open({ inviteToken: "open-twice", settings, host })).toBe("opened");
+
+    expect(await stub.open({ inviteToken: "open-twice", settings, host })).toBe("alreadyOpened");
+  });
+
+  it("開き済みの鍋の設定を、開き直しで書き換えない", async () => {
+    const stub = exports.Pot.getByName("open-keep-settings");
+    await stub.open({ inviteToken: "open-keep-settings", settings, host });
+
+    await stub.open({
+      inviteToken: "other",
+      settings: { ...settings, capacity: 2 },
+      host: { kind: "user", userId: "user-2", nickname: "Hanako" },
+    });
+
+    expect(await stub.getHostView({ userId: "user-1" })).toEqual({
+      ...settings,
+      inviteToken: "open-keep-settings",
+    });
+  });
+
+  it("開いてから30分後に、アラームを置く", async () => {
+    const stub = exports.Pot.getByName("alarm-set");
+    const before = Date.now();
+    await stub.open({ inviteToken: "alarm-set", settings, host });
+
+    const alarm = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
+
+    expect(alarm).toBeGreaterThanOrEqual(before + 30 * 60 * 1000);
+    expect(alarm).toBeLessThanOrEqual(Date.now() + 30 * 60 * 1000);
+  });
+
+  it("待合のままアラームが鳴ったら、鍋を削除する", async () => {
+    const stub = exports.Pot.getByName("alarm-waiting");
+    await stub.open({ inviteToken: "alarm-waiting", settings, host });
+
+    await runDurableObjectAlarm(stub);
+
+    expect(await potRows(stub)).toEqual({ count: 0 });
+    expect(await stub.getHostView({ userId: "user-1" })).toBeNull();
+  });
+
+  it("削除したあとも、同じ名前の鍋を開き直せる", async () => {
+    const stub = exports.Pot.getByName("alarm-then-open");
+    await stub.open({ inviteToken: "alarm-then-open", settings, host });
+    await runDurableObjectAlarm(stub);
+
+    await stub.open({ inviteToken: "alarm-then-open", settings, host });
+
+    expect(await potRows(stub)).toEqual({ count: 1 });
+  });
+
+  it("開始済みの鍋は、アラームが鳴っても削除しない", async () => {
+    const stub = exports.Pot.getByName("alarm-playing");
+    await stub.open({ inviteToken: "alarm-playing", settings, host });
+    await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec("UPDATE pot SET status = 'playing'"),
+    );
+
+    await runDurableObjectAlarm(stub);
+
+    expect(await potRows(stub)).toEqual({ count: 1 });
+  });
+});
+
+describe("Pot のテーブルの制約", () => {
+  const insertPot = (
+    stub: ReturnType<typeof exports.Pot.getByName>,
+    drawnCards: string,
+    status: string,
+  ) =>
+    runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec(
+        "INSERT INTO pot (id, invite_token, capacity, rounds, hand_size, drawn_cards, status) VALUES (1, 't', 4, 3, 3, ?, ?)",
+        drawnCards,
+        status,
+      ),
+    );
+
+  it.each(["keep", "remove"])("引かれた札の扱い %s を受け付ける", async (drawnCards) => {
+    const stub = exports.Pot.getByName(`constraint-drawn-ok-${drawnCards}`);
+
+    await expect(insertPot(stub, drawnCards, "waiting")).resolves.toBeDefined();
+  });
+
+  it("知らない引かれた札の扱いは、DB が断る", async () => {
+    const stub = exports.Pot.getByName("constraint-drawn-ng");
+
+    await expect(insertPot(stub, "throw", "waiting")).rejects.toThrow(
+      /pot_drawn_cards_values|CHECK/,
+    );
+  });
+
+  it.each(["waiting", "playing", "finished"])("進行状態 %s を受け付ける", async (status) => {
+    const stub = exports.Pot.getByName(`constraint-status-ok-${status}`);
+
+    await expect(insertPot(stub, "keep", status)).resolves.toBeDefined();
+  });
+
+  it("知らない進行状態は、DB が断る", async () => {
+    const stub = exports.Pot.getByName("constraint-status-ng");
+
+    await expect(insertPot(stub, "keep", "closed")).rejects.toThrow(/pot_status_values|CHECK/);
+  });
+
+  it("2行目の鍋は、DB が断る", async () => {
+    const stub = exports.Pot.getByName("constraint-single");
+    await insertPot(stub, "keep", "waiting");
+
+    await expect(
+      runInDurableObject(stub, (_instance, state) =>
+        state.storage.sql.exec(
+          "INSERT INTO pot (id, invite_token, capacity, rounds, hand_size, drawn_cards) VALUES (2, 't', 4, 3, 3, 'keep')",
+        ),
+      ),
+    ).rejects.toThrow(/pot_single_row|CHECK/);
   });
 });

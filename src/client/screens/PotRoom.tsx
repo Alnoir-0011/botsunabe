@@ -5,10 +5,10 @@ import { WaitingScreen } from "./WaitingScreen.tsx";
 
 export type PotRoomStage = "waiting" | "draw" | "simmer" | "result";
 
-export function PotRoom({ stage }: { stage: PotRoomStage }) {
+export function PotRoom({ stage, potId }: { stage: PotRoomStage; potId: string }) {
   switch (stage) {
     case "waiting":
-      return <WaitingScreen />;
+      return <WaitingScreen potId={potId} />;
     case "draw":
       return <DrawScreen />;
     case "simmer":

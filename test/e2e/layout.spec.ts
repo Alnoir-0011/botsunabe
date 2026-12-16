@@ -5,11 +5,12 @@ const publicPaths = [
   "/",
   "/login",
   "/join/example",
+  "/pots/new",
   "/pots/example",
   "/pots/example/register",
   "/unknown",
 ];
-const protectedPaths = ["/cards", "/pots/new", "/history", "/history/example", "/settings"];
+const protectedPaths = ["/cards", "/history", "/history/example", "/settings"];
 
 test.use({ viewport: { width: 360, height: 640 } });
 

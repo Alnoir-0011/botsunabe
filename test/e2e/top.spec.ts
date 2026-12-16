@@ -33,7 +33,7 @@ test.describe("未ログイン", () => {
     await expect(page.getByRole("link", { name: "札を見る" })).toHaveCount(0);
   });
 
-  test("没鍋を開くを押すと、戻り先に /pots/new を持って、ログイン画面へ移る", async ({
+  test("没鍋を開くを押すと、ログイン画面へ移らず、没鍋を開く画面へ移る", async ({
     page,
     baseURL,
   }) => {
@@ -41,7 +41,8 @@ test.describe("未ログイン", () => {
 
     await page.getByRole("link", { name: "没鍋を開く" }).click();
 
-    await expect(page).toHaveURL(`${baseURL}/login?returnTo=${encodeURIComponent("/pots/new")}`);
+    await expect(page).toHaveURL(`${baseURL}/pots/new`);
+    await expect(page.getByRole("heading", { level: 1, name: "没鍋を開く" })).toBeVisible();
   });
 
   test("固定のボタンが、最後のステップを覆わない", async ({ page }) => {

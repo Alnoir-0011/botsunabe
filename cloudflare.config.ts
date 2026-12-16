@@ -14,6 +14,16 @@ export default defineConfig({
     env: {
       // 名前だけで紐付けないのは、cf d1 migrations apply --local がローカルでも UUID を必須にするため
       DB: bindings.d1({ name: "botsunabe", id: LOCAL_D1_ID }),
+      // Rate Limiting の期間は 10 秒か 60 秒だけ。IP ごとに数える（キーは呼び出し側で渡す）
+      OPEN_POT_LIMITER: bindings.rateLimit({
+        namespace: "1001",
+        simple: { limit: 10, period: 60 },
+      }),
+      // 読み出しを鍋を開く回数と分けるのは、招待URLの再取得（タブに戻るたび）が、鍋を開く枠を使い切らないようにするため
+      READ_POT_LIMITER: bindings.rateLimit({
+        namespace: "1002",
+        simple: { limit: 60, period: 60 },
+      }),
       BETTER_AUTH_SECRET: bindings.secret(),
       BETTER_AUTH_URL: bindings.secret(),
       GITHUB_CLIENT_ID: bindings.secret(),

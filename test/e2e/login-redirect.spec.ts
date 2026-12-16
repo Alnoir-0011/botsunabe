@@ -5,7 +5,7 @@ import { stubLoggedInSession, stubSessionCheckFailure } from "./support/stubSess
 const loginHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "ログイン" });
 
 test.describe("未ログイン", () => {
-  for (const path of ["/cards", "/settings", "/history", "/history/example", "/pots/new"]) {
+  for (const path of ["/cards", "/settings", "/history", "/history/example"]) {
     test(`${path} を開くと、ログイン画面へ移り、戻り先に元のパスを持つ`, async ({
       page,
       baseURL,
@@ -26,7 +26,7 @@ test.describe("未ログイン", () => {
     );
   });
 
-  for (const path of ["/join/example", "/pots/example", "/pots/example/register"]) {
+  for (const path of ["/join/example", "/pots/new", "/pots/example", "/pots/example/register"]) {
     test(`${path} は、ログイン画面へ移らない`, async ({ page, baseURL }) => {
       await page.goto(path);
 

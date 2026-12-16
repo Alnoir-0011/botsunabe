@@ -47,12 +47,11 @@ const protectedScreens = [
     returnTo: "/history/example?x=1#top",
     heading: "鍋の記録",
   },
-  { path: "/pots/new", returnTo: "/pots/new", heading: "没鍋を開く" },
 ];
 
 const headingByName = (name: string) => screen.queryByRole("heading", { level: 1, name });
 
-describe("保護対象の5画面（未ログイン）", () => {
+describe("保護対象の4画面（未ログイン）", () => {
   it.each(protectedScreens)(
     "$path を開くと、検索とハッシュを保った戻り先を持って /login へ移り、$heading を描画しない",
     async ({ path, returnTo, heading }) => {
@@ -67,7 +66,7 @@ describe("保護対象の5画面（未ログイン）", () => {
   );
 });
 
-describe("保護対象の5画面（ログイン中）", () => {
+describe("保護対象の4画面（ログイン中）", () => {
   it.each(protectedScreens)(
     "$path を開くと、/login へ移らず $heading をそのまま表示する",
     async ({ path, heading }) => {
@@ -201,5 +200,16 @@ describe("自分でログアウトしたとき", () => {
     expect(router.state.location.pathname).toBe("/login");
     expect(router.state.location.search).toEqual({});
     vi.restoreAllMocks();
+  });
+});
+
+describe("没鍋を開く画面（S-02）", () => {
+  it("未ログインでも、/login へ移らず、そのまま表示する", async () => {
+    const router = renderAt("/pots/new");
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "没鍋を開く" }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/pots/new");
   });
 });

@@ -50,7 +50,7 @@
 | API のルーティング | Hono（`src/worker/app.ts`） |
 | DB へのアクセス | Drizzle ORM。D1 と鍋の Durable Object の SQLite の両方で使う |
 | ログイン | better-auth で GitHub・Google の OAuth を Workers 上に実装（外部の認証サービスは使わない） |
-| 入力の検証 | Zod（Worker だけ。`/api/auth/update-user` と `/api/cards` の本文の形。画面と `src/shared/` では使わず、画面のバンドルには入れない） |
+| 入力の検証 | Zod（Worker だけ。`/api/auth/update-user`、`/api/cards`、`/api/pots` の本文の形。画面と `src/shared/` では使わず、画面のバンドルには入れない） |
 | AI | OpenAI API の小型モデルを、鍋の Durable Object から呼ぶ |
 
 - Rails・Ruby、Next.js、Vercel、Supabase は使いません。常駐サーバーも持ちません
@@ -73,7 +73,7 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。静的アセットの `public/_headers` で付けます
 - `/api/` のレスポンスには、`src/worker/api-headers.ts` が `Cache-Control: no-store` と `X-Content-Type-Options: nosniff` を付けます（`_headers` は Worker のレスポンスにかからないため）
 - API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）。Hono は GET の経路に HEAD でも応答し、`Allow` にも HEAD を含めます
-- API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`400`、`401`、`403`、`404`、`405`、`413`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
+- API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`400`、`401`、`403`、`404`、`405`、`413`、`429`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
 
 ### ログイン
 
@@ -105,6 +105,10 @@ pnpm run db:generate
 
 - 本番の準備（#20）では、次を行います
   - GitHub と Google の OAuth アプリを本番用に登録し、`BETTER_AUTH_URL` を本番のオリジンにする（`https` でないと Cookie に `Secure` が付きません）
+  - 鍋を開く API（1 IP あたり60秒に10回）と奉行向けの読み出し（60秒に60回）の回数制限（Workers Rate Limiting）の値を、実際の使われ方に合わせて見直す。同じ Wi-Fi の4人が別々の鍋を開いても足りる値にする。Cloudflare 上のバインディングは、`cloudflare.config.ts` の `OPEN_POT_LIMITER`（名前空間 `1001`）と `READ_POT_LIMITER`（`1002`）。Workers Rate Limiting はロケーションごとの近似値で、厳密な上限ではない。IP を変えられる相手（IPv6 の別の /64、プロキシ）には、IP ごとの数えでは防ぎきれない。未ログインで DO を作れる点も含めて、IP によらない上限（Turnstile、DO の総数の上限など）を要るかどうか決める
+  - デプロイ後に、本番で次の2点を確かめる（どちらも本番でないと確かめられない）
+    - `curl -I http://<本番のホスト>/` で、http が https へリダイレクトされるか。http のまま応答が返るなら、ゲストの Cookie（`pots.ts` の `secure`）がリクエスト URL の https だけを根拠にしているため、`Secure` が付かない恐れがある。その場合は `BETTER_AUTH_URL` を根拠にそろえる
+    - `/api/pots` に `cf-connecting-ip` が付いて届くか。付かないと、全員が `unknown` の1つの枠を共有し、すぐ `429` になる（dev では、ヘッダーなしだと `unknown` に集まることを確かめた）
   - ログインのレート制限の方式を決める（Cloudflare 側で制限するか、better-auth の `rateLimit` を D1 に保存して有効にするか）。better-auth の既定は、ログインの開始が IP ごとに10秒で3回なので、同じ Wi-Fi の4人が同時にログインできる値にする
   - 利用規約に、ログインで保存する情報（メールアドレス、アイコン画像の URL、IP アドレス、User-Agent）を書く
 
@@ -134,22 +138,22 @@ pnpm run db:generate
 | S-12 ログイン | `/login` |
 
 - `src/client/routes/` には経路の定義だけを置き、画面は `src/client/screens/` に置きます
-- ログインが必要な画面（S-01、S-02、S-09、S-10、S-11）は、pathless layout 経路 `src/client/routes/_authed.tsx` の子です。経路の ID は `/_authed/settings` のように `_authed` が付くので、`getRouteApi` にはその ID を渡します。ログインが必要な画面を足すときは、`_authed.*.tsx` の名前で作ります
-- `_authed` の `beforeLoad` は `fetchSession()`（`authClient.getSession()` の失敗を `SessionCheckError` にする）でログイン状態を確かめ、未ログインなら `/login?returnTo=<元の href>` へ `redirect` します。`returnTo` からは、ログインの結果の検索パラメーター（`login`、`error`、`error_description`）を除きます（`toReturnTo`）。残すと、次のログインで `login=success` が2つになり、成功のトーストが出ないためです。`useSession` ではなく `getSession()` なのは、`beforeLoad` が hook を呼べないためで、画面を移るたびに `/api/auth/get-session` の通信が1回増えます。`/join/$inviteToken`、`/pots/$potId` とその子（ゲストが入る）、`/login` は `_authed` の外です
+- ログインが必要な画面（S-01、S-09、S-10、S-11）は、pathless layout 経路 `src/client/routes/_authed.tsx` の子です。経路の ID は `/_authed/settings` のように `_authed` が付くので、`getRouteApi` にはその ID を渡します。ログインが必要な画面を足すときは、`_authed.*.tsx` の名前で作ります
+- `_authed` の `beforeLoad` は `fetchSession()`（`authClient.getSession()` の失敗を `SessionCheckError` にする）でログイン状態を確かめ、未ログインなら `/login?returnTo=<元の href>` へ `redirect` します。`returnTo` からは、ログインの結果の検索パラメーター（`login`、`error`、`error_description`）を除きます（`toReturnTo`）。残すと、次のログインで `login=success` が2つになり、成功のトーストが出ないためです。`useSession` ではなく `getSession()` なのは、`beforeLoad` が hook を呼べないためで、画面を移るたびに `/api/auth/get-session` の通信が1回増えます。`/pots/new`（ゲストが奉行になる）、`/join/$inviteToken`、`/pots/$potId` とその子（ゲストが入る）、`/login` は `_authed` の外です
 - `getSession()` が失敗したとき（`error` が返る、通信の失敗で例外になる）は、未ログインとして移さず、`SessionCheckError` を投げます。`_authed` の `errorComponent` が、見出し「ログイン状態の確認」と、「ログイン状態を確認できませんでした。」「もう一度確認する」（`router.invalidate()`。`SessionCheckFailed`、`SessionGate` と共通）を出します。ほかのエラーは `ErrorScreen` です。有効なセッションでも、移動のときの通信が1回失敗すると、この表示になります。直前の結果を使い回さないのは、期限切れを見逃さないためで、この影響は受け入れています
 - S-12（`/login`）は、GitHub と Google のログインボタン（`LoginButtons`）を置きます。ログイン済みで開くと、`returnTo`（なければ `/`）へ移ります。`getSession()` が失敗したときは移さず、ボタンを出します（ボタンが一番必要な画面のため）
 - 戻り先 `returnTo` は、`/login` の `validateSearch` で `src/client/lib/parseReturnTo.ts` を通します。同じオリジンのパス（検索とハッシュを含む）だけを通し、`//`、`\`、外部の URL、制御文字（C0・C1）、パス部分の `%2F` と `%5C`、`/login` 自身、`/api` 以下は、黙って `/` にします。移動を繰り返さないためと、Worker の経路へ移らないためです。`.` や `..` で解決すると別のパスになる値（`/x/../api/…`）も `/` にします。大文字小文字は区別せずに `/login` と `/api` を判定します（ルーターの一致が区別しないため）。`\` や `%2F` を捨てるのは、better-auth の `callbackURL` の検査が `403` にし、そのリンクからログインできなくなるためです
 - ログインの失敗の戻り先（`errorCallbackURL`）は `/login?returnTo=<エンコード済み>` です（`returnTo` が `/` のときは `/login`）。保護対象の画面を指すと、`/login` への移動で `?error=` が消え、失敗が伝わらないためです。better-auth が戻り先を決められないときの `onAPIError.errorURL` も `/login` です。失敗はこれまでどおり、トーストで伝えます
 - 保護対象の画面を開いたまま、期限切れや別のタブでのログアウトで未ログインに変わったときは、`useResetCacheOnUserChange` が `router.invalidate()` を呼び、`beforeLoad` を動かし直して `/login?returnTo=<現在地>` へ移します。`beforeLoad` は移動のときにしか動かないためです。自分でログアウトしたとき（`UserMenu`）は、保護対象の画面にいれば、戻り先を付けずに `/login` へ移します。共用の端末で次にログインする人を、前の人が見ていた画面へ移さないためです。なお、`invalidate()` は `_authed` の外の経路の `beforeLoad` も動かし直すので、鍋との接続を親の経路に持たせるとき（#8）は、未ログインへの変化で接続が張り直されないかを確かめます
 - トップ（`/`、`RootScreen`）は `_authed` の外で、未ログインでも開けます。保護対象の画面（`/cards` など）を未ログインで開くと `/login` へ移ります。画面を移すだけではデータは守れません。データの保護は、サーバー側の `requireUser`（未ログインは `401`）で行います
-- トップのログイン状態は `SessionGate` で取ります。確認中と確認失敗の表示は、画面下に固定したボタンのうち、ログイン状態で変わる分（札を見る、履歴を見る、ログイン、注記）だけを置き換え、見出し・遊び方・イラスト・「没鍋を開く」は出したままにします。「没鍋を開く」を `SessionGate` の外に置くのは、ログイン状態に関係なく同じリンクで、確認中や確認失敗でも押せるようにするためです（押した先の `_authed` が、ログイン状態を確かめ直します）。ボタンは、ログイン中が「没鍋を開く」「札を見る」（`/cards`）「履歴を見る」（`/history`）、未ログインが「没鍋を開く」「ログイン」と注記です。固定のボタンの入れ物は `FixedActionBar`（S-01 と共通）で、上端は、スクロール中の本文が急に切れて見えないよう、グラデーションでぼかします。未ログインで「没鍋を開く」を押すと、S-02 が `_authed` の子なので、`/login?returnTo=/pots/new` へ移ります（ゲストが奉行になれるかは、S-02 を実装するときに決めます）。固定のボタンが遊び方を覆わないよう、本文の下に `h-44` の余白を取ります（E2E の `test/e2e/top.spec.ts` が、幅 360px で確かめます）
+- トップのログイン状態は `SessionGate` で取ります。確認中と確認失敗の表示は、画面下に固定したボタンのうち、ログイン状態で変わる分（札を見る、履歴を見る、ログイン、注記）だけを置き換え、見出し・遊び方・イラスト・「没鍋を開く」は出したままにします。「没鍋を開く」を `SessionGate` の外に置くのは、ログイン状態に関係なく同じリンクで、確認中や確認失敗でも押せるようにするためです（押した先の S-02 は未ログインでも開けるので、ログイン状態の確認を待つ必要がありません）。ボタンは、ログイン中が「没鍋を開く」「札を見る」（`/cards`）「履歴を見る」（`/history`）、未ログインが「没鍋を開く」「ログイン」と注記です。固定のボタンの入れ物は `FixedActionBar`（S-01 と共通）で、上端は、スクロール中の本文が急に切れて見えないよう、グラデーションでぼかします。未ログインで「没鍋を開く」を押すと、ログインを求めずに S-02 へ移ります（ゲストが奉行になります。「鍋を開く」の章を参照）。固定のボタンが遊び方を覆わないよう、本文の下に `h-44` の余白を取ります（E2E の `test/e2e/top.spec.ts` が、幅 360px で確かめます）
 - 参考デザインの右上の「ぼつなべ」は出していません。ヘッダーは全画面共通の `AppLayout` のままです
 - トップの見出し（h1）が `font-display`（Dela Gothic One）でなく、本文フォントの太字（700）なのは、参考デザインの見出しが、Dela Gothic One より細いゴシック体の太字のためです。参考デザインはもっと太く見えますが、Zen Kaku Gothic New は 400 と 700 だけを読み込んでいるので、ウェイトを足さずに 700 にしています
 - `SessionGate` は、`useSession` の確認中と確認失敗の表示のために残しています（設定の `SettingsScreen` と、トップの `RootScreen`）。`beforeLoad` で確かめたあとでも、`useSession` の取得が終わるまでは、セッションの値がありません
 - S-11 は、ヘッダーのユーザーメニュー（アバターと表示名を押すと開く）の「設定」から開きます。メニューには「設定」と「ログアウト」の2項目があります。アバターの頭文字は、表示名の先頭の書記素（`Intl.Segmenter`）です。コードポイントで切ると、ZWJ でつないだ絵文字や国旗が途中で切れるためです。選択中の項目は、背景を `card-action` で塗って文字を `card` 色にします（背景の薄い濃淡だけでは、キーボードで見分けられないため）。鍋の部屋から開くと部屋を離れるので、鍋との接続を作るときに扱いを決めます（#8）
 - `src/client/routeTree.gen.ts` は自動生成で、Git に入れます。手で書き換えません。経路を足したり消したりしたら、`pnpm run dev` か `pnpm run build` で生成し直してから `typecheck` します
 - S-08 を鍋の部屋の子の経路にしているのは、鍋が閉じる前に登録する必要があるためです。鍋との接続は、親の経路 `pots.$potId.tsx` で持ちます
-- `PotRoom` は今、経路から `waiting` を固定で受け取ります。サーバーの鍋の状態との対応付けは、鍋の状態を実装するときに決めます
+- `PotRoom` は今、経路から `waiting` と `potId` を受け取ります（段階は固定）。サーバーの鍋の状態との対応付けは、鍋の状態を実装するときに決めます
 - `/api/` の下への移動は、ルーターの `Link` ではなく `<a href>` を使います。ログインはリンクではなく `authClient.signIn.social`（`POST`）で始めます。ボタンは `LoginButtons` で、戻り先は `returnTo` に渡します
 - 経路に ID を足したら、`beforeLoad` で `src/client/lib/rejectUnsafeId.ts` を呼びます。ルーターは `%2F` を `/` に戻して渡すため、そのまま API の URL に埋め込むと別の経路を呼べます。URL を組み立てるときは `encodeURIComponent` も通します
 - 招待トークンは URL に残ります。参加の画面を作るときは、参加できたら `replace` で鍋の部屋へ移り、履歴に `/join/...` を残しません
@@ -208,6 +212,25 @@ pnpm run db:generate
   - CSP 違反の通知先（`report-to`）を作るか
   - `deploy` は必ず `vite build` し直してから行う手順にすること（`test:e2e` が `.cloudflare/output/` を `--mode e2e` の出力で上書きするため）
 
+### 鍋を開く（F-03）
+
+奉行は S-02（`/pots/new`）で設定を決めて鍋を開きます。S-02 は未ログインでも開けて、そのときはニックネームを入力するゲストが奉行になります。API は `src/worker/pots.ts` です。
+
+| メソッド | 経路 | 動作 |
+| --- | --- | --- |
+| POST | `/api/pots` | 鍋を開いて `201` と `{ potId }` を返す。未ログインなら、ゲストトークンの Cookie も返す |
+| GET | `/api/pots/:potId` | 奉行にだけ、招待トークンと設定を返す。奉行以外、存在しない鍋、形式の違う `potId` は、すべて `404` |
+
+- 設定は、人数 2〜4、ラウンド数 1〜5、持ち込み枚数 ラウンド数〜7、引かれた札の扱い（`keep` 残す／`remove` 消す）です。検査は `src/shared/pot-settings.ts` の `parsePotSettings` にあり、Worker と画面の両方で使います。範囲外、型の違い、知らない項目は `400` です。本文が2KB を超えると、読む前に `413` です。DO のテーブルにも `CHECK` 制約を付けています（`pot` の人数・ラウンド数・持ち込み枚数の範囲、引かれた札の扱いと進行状態の値、1行だけであること。`member` の `user_id` とゲストのダイジェストのどちらか一方だけ）
+- 鍋を開く人（奉行）の名前は、ログイン中は表示名です。ログイン中に本文のニックネームが来ても無視します（画面の表示より後にログイン状態が変わりうるため）。未ログインでは、ニックネームが必須で、表示名と同じ制約（`parseUserName`）で検査します。S-02 は、未ログインのときだけニックネームの入力欄を出します
+- 鍋ごとに Durable Object を1つ作ります。招待トークン（16バイトの乱数、base64url の22文字）を DO の名前にし（`exports.Pot.getByName`）、鍋の部屋の URL の `potId` は DO の ID（`id.toString()`、64桁の16進数）です。参加は招待トークンから `getByName`、部屋は `idFromString(potId)` で、同じ DO に着きます。D1 に索引を持たず、部屋の URL から招待トークンは分かりません。形式が合っても、この名前空間の ID でない `potId` は `idFromString` が例外を投げるので、`404` にします
+- 鍋と奉行の参加者は、DO の SQLite（`src/worker/pot/schema.ts` の `pot` と `member`）に、`Pot.open()` が1回の同期処理で書きます。開き済みの DO には何も書かず、`"alreadyOpened"` を返します。例外にしないのは、DO の中で投げた例外が、呼び出し側とは別に、未処理のエラーとして記録されるためです。128ビットの乱数の衝突は実際には起きないので、Worker は `500` にします
+- ゲストの奉行は、ゲストトークン（32バイトの乱数）で識別します。トークンは Cookie `guest-<potId>` で返し（`HttpOnly`、`SameSite=Strict`、`Path=/api/pots/<potId>`、24時間、https のときだけ `Secure`）、DO には SHA-256 のダイジェストだけを保存します。Path をその鍋の経路に限るのは、別の鍋の API にトークンを送らないためです。`SameSite=Strict` でも、Discord などから招待URLを開いたあとの API は同じサイトからの通信なので、Cookie は付きます。`localStorage` と `Authorization` ヘッダーにしないのは、WebSocket の接続（#8 以降）に Cookie が自動で付くためです。鍋ごとに Cookie が増えますが、24時間で切れ、鍋を開く回数も制限されるので、片付ける処理は作りません
+- 鍋を開く API は、本文を読む前に、IP ごとに回数を数えます（Workers Rate Limiting。`cf-connecting-ip` をキーにし、60秒に10回）。超えると `429`（`Too Many Requests`）です。不正な本文も数えます。キーは `src/worker/rate-limit-key.ts` の `rateLimitKey` で、IPv6 は先頭の64ビット（/64）にまとめます（1つの接続が /64 を丸ごと持ち、アドレスを変えて避けられるため）。奉行向けの読み出し（`GET /api/pots/:potId`）は、別のバインディング `READ_POT_LIMITER`（60秒に60回）で数え、招待URLの再取得が鍋を開く回数を使い切らないようにします。バインディングは `cloudflare.config.ts` にあり、Rate Limiting の期間は10秒か60秒だけです。テストは、呼び出しごとに `cf-connecting-ip` を変えます（同じ値だと、ほかのテストが回数を使い切ります）
+- 作成から30分たっても待合のままの鍋は、DO のアラームで削除します（`Pot.alarm()`。`deleteAll()` のあと、テーブルを作り直します。作り直さないと、動き続ける DO がテーブルなしで失敗するためです。そのため、削除後も中身の空の DO が残ります。D1 に索引を持たないので、削除済みの DO を数える手段はありません）。期限は `src/shared/pot-settings.ts` の `waitingTimeoutMinutes` で、画面の案内（待合と404の文言）と共通です。未ログインで鍋を作れるので、開始されずに放置された鍋が溜まらないようにするためです。参加や操作では延ばしません。開始後の鍋は、アラームでは消しません（閉じる処理は #16）
+- 鍋の部屋（待合）は、奉行にだけ招待URLを出します（`GET /api/pots/:potId`）。参加者への表示は #9 です。招待トークンは、今は奉行にだけ返します
+- S-02 は、開き終えたら `replace` で `/pots/$potId` へ移ります（戻るボタンで同じ設定の画面に戻り、もう1つ開かないため）。二重送信は、`useMutation` の `isPending` ではなく、自分で持つ `submitted` の state で止めます（`isPending` の反映は次の描画まで遅れ、素早く2回押すと、描画の前に2回目の送信が通り、鍋が2つできるため）。移動は `mutate` に渡すコールバックに置きます（画面を離れたあとに完了した結果で、別の画面へ移さないため）。ログイン状態を確かめられなかったときは、未ログインとみなさず、再確認を出します（ログイン中の人に、使われないニックネームを求めないため）
+
 ### 手札置き場（札）
 
 札の作成・編集・削除は S-01 で行います。API は `src/worker/cards.ts` で、すべて `requireUser` を付けます。
@@ -224,7 +247,7 @@ pnpm run db:generate
 - カーソルは `<作成日時のミリ秒>_<id>` の不透明な文字列で、画面は中身を見ません。同じミリ秒に作った札があっても、`(created_at, id)` の降順で並びと続きが決まります
 - 入力ルールは `src/shared/card.ts` の `parseCard` にあり、Worker と画面の両方で使います。タイトルは40、一言説明と没になった理由は140コードポイントで、3項目とも必須です。前後の空白を除きます。タイトルは改行不可で、一言説明と理由は改行（LF）を許します（CRLF は LF にそろえ、3つ以上続く改行は空行1つにまとめます。一覧の札が改行だけで縦長になるためです）。制御文字と見えない書式文字の扱いは表示名と同じです（正規表現は `src/shared/text-characters.ts`）
 - 正規表現を文字列から `new RegExp` で組み立てると、workerd（Worker のテスト）で構文エラーになります。`text-characters.ts` はリテラルで書いています
-- 札の数に上限はありません。作成の回数制限は本番の準備（#20）で扱います
+- 札の数に上限はありません。作成の回数制限は本番の準備（#20）で扱います（鍋を開く API の回数制限は、下の「鍋を開く」の章です）
 - 札の入力の不適切な内容の確認は、MVP では入れていません（別途対応）。OpenAI への外部送信は、まだありません
 - 作成と編集は、S-01 の上に出すモーダル（`CardDialog`。Base UI の Dialog）です。経路は足していません。削除はカードの「削除」で行い、`window.confirm` で確かめてから消します。編集のモーダルには削除を置きません。確認をモーダルにしないのは、画面に出す部品が増えるわりに、確認の文言だけで足りるためです。作成の画面に、札の内容が OpenAI に送られることを書いています。S-01 の画面にも、同じ注記を常に出します
 - 一覧は TanStack Query の `useInfiniteQuery`（キーは `["cards"]`）で、20件ずつ読み込み、「もっと見る」で続きを足します。保存・削除のあとは、このキーを取り直します（待たずに、トーストとモーダルを閉じるのを先にします）。取り直しの失敗と、一覧の 401（ログイン切れの案内とセッションの取り直し）は、画面内に出します。`retry: false` なのは、失敗の表示までに数秒かかるためで、「もう一度読み込む」で人が再試行します
@@ -280,8 +303,8 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | `public/` | そのまま配信する静的ファイル（`_headers`） |
 | `src/worker/auth/` | ログインの設定と、ログインを必須にするミドルウェア |
 | `src/worker/db/` | D1 のスキーマ |
-| `src/worker/pot/` | 鍋の Durable Object のスキーマとマイグレーション |
-| `src/shared/` | Worker と画面で共有するコード（表示名と札の入力の制約） |
+| `src/worker/pot/` | 鍋の Durable Object のスキーマとマイグレーション、招待・ゲストのトークン（`tokens.ts`） |
+| `src/shared/` | Worker と画面で共有するコード（表示名、札の入力、鍋の設定の制約） |
 | `migrations/` | D1 のマイグレーション |
 | `scripts/` | 開発用の Node スクリプト（ローカル用の D1 の UUID と、ローカルへのマイグレーションの適用） |
 | `test/unit/worker/`、`test/unit/client/`、`test/unit/shared/` | Vitest のテスト |

@@ -64,6 +64,7 @@ describe("Pot を開く", () => {
       ...settings,
       role: "host",
       inviteToken: "open-keep-settings",
+      members: [{ seat: 0, nickname: "Taro", isHost: true, isMe: true, handCount: 0 }],
     });
   });
 
@@ -207,6 +208,14 @@ describe("Pot の参加者の照合", () => {
 
     const view = await stub.getView({ userId: "user-2", guestToken: "guest-a" });
 
-    expect(view).toEqual(expect.objectContaining({ role: "member", nickname: "ゲストA" }));
+    expect(view).toEqual(
+      expect.objectContaining({
+        role: "member",
+        members: [
+          expect.objectContaining({ nickname: "Taro", isMe: false }),
+          expect.objectContaining({ nickname: "ゲストA", isMe: true }),
+        ],
+      }),
+    );
   });
 });

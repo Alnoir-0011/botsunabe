@@ -6,6 +6,5 @@ export const Route = createFileRoute("/pots/$potId/")({
 });
 
 function PotRoomRoute() {
-  const { potId } = Route.useParams();
-  return <PotRoom stage="waiting" potId={potId} />;
+  return <PotRoom stage="waiting" />;
 }

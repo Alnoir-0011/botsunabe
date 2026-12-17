@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test, uniqueIp } from "./support/test.ts";
 
 test.use({ viewport: { width: 360, height: 640 } });
 
@@ -35,7 +36,9 @@ test.describe("未ログインで鍋を開く", () => {
     await page.getByRole("textbox", { name: "ニックネーム" }).fill("ゲスト太郎");
     await page.getByRole("button", { name: "鍋を開く" }).click();
     await expect(page.getByRole("textbox", { name: "招待URL" })).toBeVisible();
-    const other = await browser.newContext();
+    const other = await browser.newContext({
+      extraHTTPHeaders: { "cf-connecting-ip": uniqueIp() },
+    });
     const otherPage = await other.newPage();
 
     await otherPage.goto(page.url());

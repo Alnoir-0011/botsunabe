@@ -1,4 +1,5 @@
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Page } from "@playwright/test";
+import { test, uniqueIp } from "./support/test.ts";
 
 test.use({ viewport: { width: 360, height: 640 } });
 
@@ -14,7 +15,10 @@ async function openPotAsHost(page: Page, capacity: string) {
 
 // 別のコンテキストにするのは、Cookie を共有せず、別の端末の参加者として扱うため
 async function newGuestPage(browser: Browser) {
-  const context = await browser.newContext({ viewport: { width: 360, height: 640 } });
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 640 },
+    extraHTTPHeaders: { "cf-connecting-ip": uniqueIp() },
+  });
   return { context, page: await context.newPage() };
 }
 
@@ -35,9 +39,7 @@ test.describe("招待URLから参加する", () => {
     await guest.page.getByRole("button", { name: "参加する" }).click();
 
     await expect(guest.page).toHaveURL(new RegExp(`^${baseURL}/pots/[0-9a-f]{64}$`));
-    await expect(
-      guest.page.getByText("奉行太郎の鍋に、「ゲスト花子」として参加しました。"),
-    ).toBeVisible();
+    await expect(guest.page.getByRole("listitem").filter({ hasText: "あなた" })).toBeVisible();
     await expect(guest.page.getByRole("textbox", { name: "招待URL" })).toHaveCount(0);
     await guest.context.close();
   });
@@ -46,11 +48,11 @@ test.describe("招待URLから参加する", () => {
     const inviteUrl = await openPotAsHost(page, "3人");
     const guest = await newGuestPage(browser);
     await joinAsGuest(guest.page, inviteUrl, "ゲスト花子");
-    await expect(guest.page.getByText(/として参加しました/)).toBeVisible();
+    await expect(guest.page.getByRole("listitem").filter({ hasText: "あなた" })).toBeVisible();
 
     await guest.page.reload();
 
-    await expect(guest.page.getByText("「ゲスト花子」として参加しました。")).toBeVisible();
+    await expect(guest.page.getByRole("listitem").filter({ hasText: "あなた" })).toBeVisible();
     await guest.context.close();
   });
 
@@ -62,7 +64,7 @@ test.describe("招待URLから参加する", () => {
     const inviteUrl = await openPotAsHost(page, "3人");
     const guest = await newGuestPage(browser);
     await joinAsGuest(guest.page, inviteUrl, "ゲスト花子");
-    await expect(guest.page.getByText(/として参加しました/)).toBeVisible();
+    await expect(guest.page.getByRole("listitem").filter({ hasText: "あなた" })).toBeVisible();
 
     await guest.page.goto(inviteUrl);
 
@@ -86,7 +88,7 @@ test.describe("招待URLから参加する", () => {
     const inviteUrl = await openPotAsHost(page, "2人");
     const first = await newGuestPage(browser);
     await joinAsGuest(first.page, inviteUrl, "ゲスト花子");
-    await expect(first.page.getByText(/として参加しました/)).toBeVisible();
+    await expect(first.page.getByRole("listitem").filter({ hasText: "あなた" })).toBeVisible();
     const second = await newGuestPage(browser);
 
     await second.page.goto(inviteUrl);

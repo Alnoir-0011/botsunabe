@@ -7,8 +7,13 @@ import { drawnCardPolicies, inviteTokenPattern, parsePotSettings } from "../shar
 import { parseUserName } from "../shared/user-name.ts";
 import { auth } from "./auth/auth.ts";
 import { limitRate } from "./limit-rate.ts";
-import { createGuestToken, createInviteToken, digestGuestToken } from "./pot/tokens.ts";
-import type { PotParticipant } from "./pot.ts";
+import {
+  createGuestToken,
+  createInviteToken,
+  digestGuestToken,
+  guestTokenPattern,
+} from "./pot/tokens.ts";
+import { type PotParticipant, potGuestTokenHeader, potUserIdHeader } from "./pot.ts";
 
 // 設定の4項目とニックネーム（最大40単位）、参加の招待トークン（33文字）は、JSON のエスケープを含めても1KB に収まる。余裕を見て2KB
 const limitBody = bodyLimit({
@@ -22,6 +27,8 @@ const limitOpenRate = limitRate("OPEN_POT_LIMITER");
 const limitReadRate = limitRate("READ_POT_LIMITER");
 
 const limitJoinRate = limitRate("JOIN_POT_LIMITER");
+
+const limitWebSocketRate = limitRate("WS_POT_LIMITER");
 
 const joinBody = z.strictObject({
   inviteToken: z.string().regex(inviteTokenPattern),
@@ -159,6 +166,34 @@ export const pots = new Hono()
       guestToken: getCookie(c, guestCookieName(potId)),
     });
     return view ? c.json(view) : notFound(c);
+  })
+  .get("/:potId/ws", limitWebSocketRate, async (c) => {
+    if (c.req.header("Upgrade") !== "websocket") {
+      return c.json({ error: "Upgrade Required" }, 426);
+    }
+    // Origin なしも断るのは、ブラウザは WebSocket の接続に必ず付けるため。
+    // 付けない相手は、他のサイトの検査を迂回するブラウザ以外の呼び出しで、この画面からは来ない
+    if (c.req.header("Origin") !== new URL(c.req.url).origin) {
+      return c.json({ error: "Forbidden" }, 403);
+    }
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const user = await getUser(c.req.raw.headers);
+    const cookieToken = getCookie(c, guestCookieName(potId));
+    // 形の違う値を捨てるのは、Cookie は URI デコードされて返り、不正な文字がヘッダーに入ると Headers.set が例外（500）になるため
+    const guestToken = cookieToken && guestTokenPattern.test(cookieToken) ? cookieToken : undefined;
+    // pot.fetch に c.req.raw を渡さないのは、利用者が付けた x-pot-user-id を、DO が信じてしまうため
+    const headers = new Headers({ Upgrade: "websocket" });
+    if (user) {
+      headers.set(potUserIdHeader, user.id);
+    }
+    if (guestToken) {
+      headers.set(potGuestTokenHeader, guestToken);
+    }
+    return pot.fetch(new Request(c.req.url, { headers }));
   })
   .post("/:potId/members", limitJoinRate, limitBody, async (c) => {
     const potId = c.req.param("potId");

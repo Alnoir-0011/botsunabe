@@ -283,6 +283,7 @@ describe("鍋の読み出し（奉行）", () => {
       ...validSettings,
       role: "host",
       inviteToken: expect.stringMatching(/^[\w-]{33}$/),
+      members: [{ seat: 0, nickname: "ゲスト太郎", isHost: true, isMe: true, handCount: 0 }],
     });
   });
 
@@ -775,34 +776,45 @@ describe("鍋の読み出し（参加者）", () => {
 
     const response = await getPotView(pot.potId, `${sessionCookie}; ${guest.cookie}`);
 
-    expect(await response.json()).toEqual(expect.objectContaining({ nickname: "Taro" }));
+    expect(await response.json()).toEqual(
+      expect.objectContaining({
+        members: [
+          expect.objectContaining({ nickname: "奉行太郎", isMe: false }),
+          expect.objectContaining({ nickname: "ゲスト花子", isMe: false }),
+          expect.objectContaining({ nickname: "Taro", isMe: true }),
+        ],
+      }),
+    );
   });
 
-  it("奉行以外の参加者には、自分のニックネームと、奉行名・人数だけを返す", async () => {
+  it("奉行以外の参加者には、設定の一部と、席順の参加者の一覧だけを返す", async () => {
     const pot = await openPotForJoin({ capacity: 3 });
-    const guest = await joinAsGuest(pot, "ゲスト花子");
+    await joinAsGuest(pot, "ゲスト花子");
+    const guest = await joinAsGuest(pot, "ゲスト次郎");
 
     const response = await getPotView(pot.potId, guest.cookie);
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       role: "member",
-      nickname: "ゲスト花子",
-      hostName: "奉行太郎",
       capacity: 3,
-      memberCount: 2,
+      handSize: 3,
+      members: [
+        { seat: 0, nickname: "奉行太郎", isHost: true, isMe: false, handCount: 0 },
+        { seat: 1, nickname: "ゲスト花子", isHost: false, isMe: false, handCount: 0 },
+        { seat: 2, nickname: "ゲスト次郎", isHost: false, isMe: true, handCount: 0 },
+      ],
     });
   });
 
-  it("参加者には、招待トークンもダイジェストも、ほかの参加者の名前も返さない", async () => {
+  it("参加者には、招待トークンも、ユーザー ID も、ダイジェストも返さない", async () => {
     const pot = await openPotForJoin();
-    await joinAsGuest(pot, "ほかの人");
     const guest = await joinAsGuest(pot, "ゲスト花子");
 
     const body = await (await getPotView(pot.potId, guest.cookie)).text();
 
     expect(body).not.toContain(pot.inviteToken);
-    expect(body).not.toContain("ほかの人");
+    expect(body).not.toContain("userId");
     expect(body).not.toContain("digest");
     expect(body).not.toContain(guest.cookie.split("=")[1] ?? "");
   });

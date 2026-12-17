@@ -1,6 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { topHeadingName } from "../support/client/topScreen.ts";
 import { stubLoggedInSession, stubSessionCheckFailure } from "./support/stubSession.ts";
+import { test } from "./support/test.ts";
 
 const loginHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "ログイン" });
 

@@ -49,3 +49,21 @@ export const member = sqliteTable(
     uniqueIndex("member_guest_token_digest_unique").on(table.guestTokenDigest),
   ],
 );
+
+export const hand = sqliteTable(
+  "hand",
+  {
+    id: text("id").primaryKey(),
+    memberId: text("member_id")
+      .notNull()
+      .references(() => member.id, { onDelete: "cascade" }),
+    sourceCardId: text("source_card_id"),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    reason: text("reason").notNull(),
+  },
+  (table) => [
+    // 空の元の札どうしは別の札なので、重複とみなさない（SQLite の unique は null を区別する）
+    uniqueIndex("hand_member_source_card_unique").on(table.memberId, table.sourceCardId),
+  ],
+);

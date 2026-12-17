@@ -30,6 +30,11 @@ export default defineConfig({
         namespace: "1003",
         simple: { limit: 10, period: 60 },
       }),
+      // WebSocket の接続を読み出しと分けるのは、自動再接続の繰り返しが、招待URLと鍋の読み出しの枠を使い切らないようにするため
+      WS_POT_LIMITER: bindings.rateLimit({
+        namespace: "1004",
+        simple: { limit: 30, period: 60 },
+      }),
       BETTER_AUTH_SECRET: bindings.secret(),
       BETTER_AUTH_URL: bindings.secret(),
       GITHUB_CLIENT_ID: bindings.secret(),

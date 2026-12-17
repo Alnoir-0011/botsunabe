@@ -18,20 +18,6 @@ export type PotSettings = {
 // 開始されない鍋を削除するまでの時間。画面の案内と Worker のアラームで同じ値を使う
 export const waitingTimeoutMinutes = 30;
 
-// 奉行にだけ返す、鍋の設定と招待トークン
-export type HostView = PotSettings & { role: "host"; inviteToken: string };
-
-// 奉行以外の参加者に返す。招待トークンと、ほかの参加者の情報は含めない
-export type MemberView = {
-  role: "member";
-  nickname: string;
-  hostName: string;
-  capacity: number;
-  memberCount: number;
-};
-
-export type PotView = HostView | MemberView;
-
 export const inviteStatuses = ["open", "full", "started"] as const;
 
 export type InviteStatus = (typeof inviteStatuses)[number];

@@ -1,0 +1,265 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "09a8ecaf-b6da-43ef-9821-bea26b0a157a",
+  "prevId": "4ddac94d-f705-48ab-9dd4-d6d27f785f94",
+  "tables": {
+    "hand": {
+      "name": "hand",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "member_id": {
+          "name": "member_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source_card_id": {
+          "name": "source_card_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "hand_member_source_card_unique": {
+          "name": "hand_member_source_card_unique",
+          "columns": [
+            "member_id",
+            "source_card_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "hand_member_id_member_id_fk": {
+          "name": "hand_member_id_member_id_fk",
+          "tableFrom": "hand",
+          "tableTo": "member",
+          "columnsFrom": [
+            "member_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "member": {
+      "name": "member",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "nickname": {
+          "name": "nickname",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "seat": {
+          "name": "seat",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "is_host": {
+          "name": "is_host",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "guest_token_digest": {
+          "name": "guest_token_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "member_seat_unique": {
+          "name": "member_seat_unique",
+          "columns": [
+            "seat"
+          ],
+          "isUnique": true
+        },
+        "member_host_unique": {
+          "name": "member_host_unique",
+          "columns": [
+            "is_host"
+          ],
+          "isUnique": true,
+          "where": "\"member\".\"is_host\" = 1"
+        },
+        "member_user_id_unique": {
+          "name": "member_user_id_unique",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": true
+        },
+        "member_guest_token_digest_unique": {
+          "name": "member_guest_token_digest_unique",
+          "columns": [
+            "guest_token_digest"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "member_user_xor_guest": {
+          "name": "member_user_xor_guest",
+          "value": "(\"member\".\"user_id\" is null) <> (\"member\".\"guest_token_digest\" is null)"
+        }
+      }
+    },
+    "pot": {
+      "name": "pot",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "invite_token": {
+          "name": "invite_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "capacity": {
+          "name": "capacity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rounds": {
+          "name": "rounds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "hand_size": {
+          "name": "hand_size",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "drawn_cards": {
+          "name": "drawn_cards",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'waiting'"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "pot_single_row": {
+          "name": "pot_single_row",
+          "value": "\"pot\".\"id\" = 1"
+        },
+        "pot_capacity_range": {
+          "name": "pot_capacity_range",
+          "value": "\"pot\".\"capacity\" between 2 and 4"
+        },
+        "pot_rounds_range": {
+          "name": "pot_rounds_range",
+          "value": "\"pot\".\"rounds\" between 1 and 5"
+        },
+        "pot_hand_size_range": {
+          "name": "pot_hand_size_range",
+          "value": "\"pot\".\"hand_size\" between \"pot\".\"rounds\" and 7"
+        },
+        "pot_drawn_cards_values": {
+          "name": "pot_drawn_cards_values",
+          "value": "\"pot\".\"drawn_cards\" in ('keep', 'remove')"
+        },
+        "pot_status_values": {
+          "name": "pot_status_values",
+          "value": "\"pot\".\"status\" in ('waiting', 'playing', 'finished')"
+        }
+      }
+    }
+  },
+  "views": {},
+  "enums": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "indexes": {}
+  }
+}

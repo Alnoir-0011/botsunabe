@@ -16,6 +16,7 @@ beforeEach(() => {
       rounds: 3,
       handSize: 3,
       drawnCards: "keep",
+      role: "host",
       inviteToken: "invite-token_1",
     });
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
@@ -45,6 +46,27 @@ function Refetch() {
     </button>
   );
 }
+
+describe("S-04 待合（参加者）", () => {
+  const memberView = {
+    role: "member",
+    nickname: "ゲスト花子",
+    hostName: "奉行太郎",
+    capacity: 4,
+    memberCount: 2,
+  };
+
+  it("奉行以外の参加者には、招待URLを出さず、参加したことと人数を伝える", async () => {
+    hostViewResponse = async () => Response.json(memberView);
+    renderWaiting();
+
+    expect(
+      await screen.findByText("奉行太郎の鍋に、「ゲスト花子」として参加しました。"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/2\/4人が参加しています/)).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "招待URL" })).not.toBeInTheDocument();
+  });
+});
 
 describe("S-04 待合（招待URL）", () => {
   it("奉行に、招待URLを表示する", async () => {
@@ -95,7 +117,7 @@ describe("S-04 待合（招待URL）", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "取り直す" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("招待URLを表示できません。");
+    expect(await screen.findByRole("alert")).toHaveTextContent("この鍋を表示できません。");
     expect(screen.queryByRole("textbox", { name: "招待URL" })).not.toBeInTheDocument();
   });
 
@@ -141,7 +163,7 @@ describe("S-04 待合（招待URL）", () => {
     renderWaiting();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "招待URLを表示できません。開始されない鍋は、開いてから30分で削除されます。削除されたか、奉行の端末ではありません。",
+      "この鍋を表示できません。開始されない鍋は、開いてから30分で削除されます。削除されたか、この端末は参加していません。",
     );
     expect(screen.queryByRole("textbox", { name: "招待URL" })).not.toBeInTheDocument();
   });
@@ -149,13 +171,14 @@ describe("S-04 待合（招待URL）", () => {
   it("読み込みに失敗したら、もう一度読み込める", async () => {
     hostViewResponse = async () => Response.json({ error: "x" }, { status: 500 });
     renderWaiting();
-    expect(await screen.findByRole("alert")).toHaveTextContent("招待URLを読み込めませんでした。");
+    expect(await screen.findByRole("alert")).toHaveTextContent("鍋を読み込めませんでした。");
     hostViewResponse = async () =>
       Response.json({
         capacity: 4,
         rounds: 3,
         handSize: 3,
         drawnCards: "keep",
+        role: "host",
         inviteToken: "retry-token",
       });
 

@@ -27,14 +27,14 @@ function openPot({
   });
 }
 
-function getHostView(potId: string, cookie = "", ip = crypto.randomUUID()) {
+function getPotView(potId: string, cookie = "", ip = crypto.randomUUID()) {
   return exports.default.fetch(`${origin}/api/pots/${potId}`, {
     headers: { Cookie: cookie, "cf-connecting-ip": ip },
   });
 }
 
-async function openAsGuest(nickname = "ゲスト太郎") {
-  const response = await openPot({ body: { ...validSettings, nickname } });
+async function openAsGuest(nickname = "ゲスト太郎", settings: Record<string, unknown> = {}) {
+  const response = await openPot({ body: { ...validSettings, ...settings, nickname } });
   const { potId } = await response.json<{ potId: string }>();
   const setCookie = response.headers.getSetCookie()[0] ?? "";
   return { response, potId, setCookie, cookie: setCookie.split(";")[0] ?? "" };
@@ -259,29 +259,30 @@ describe("招待トークン", () => {
     const first = await openAsGuest();
     const second = await openAsGuest();
 
-    const firstView = await (await getHostView(first.potId, first.cookie)).json<{
+    const firstView = await (await getPotView(first.potId, first.cookie)).json<{
       inviteToken: string;
     }>();
-    const secondView = await (await getHostView(second.potId, second.cookie)).json<{
+    const secondView = await (await getPotView(second.potId, second.cookie)).json<{
       inviteToken: string;
     }>();
 
-    expect(firstView.inviteToken).toMatch(/^[\w-]{22}$/);
+    expect(firstView.inviteToken).toMatch(/^[\w-]{33}$/);
     expect(firstView.inviteToken).not.toBe(secondView.inviteToken);
     expect(exports.Pot.getByName(firstView.inviteToken).id.toString()).toBe(first.potId);
   });
 });
 
-describe("奉行向けの鍋の読み出し", () => {
+describe("鍋の読み出し（奉行）", () => {
   it("ゲストの奉行は、Cookie で招待トークンと設定を読める", async () => {
     const { potId, cookie } = await openAsGuest();
 
-    const response = await getHostView(potId, cookie);
+    const response = await getPotView(potId, cookie);
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       ...validSettings,
-      inviteToken: expect.stringMatching(/^[\w-]{22}$/),
+      role: "host",
+      inviteToken: expect.stringMatching(/^[\w-]{33}$/),
     });
   });
 
@@ -289,7 +290,7 @@ describe("奉行向けの鍋の読み出し", () => {
     const { cookie } = await signIn("github");
     const { potId } = await (await openPot({ cookie })).json<{ potId: string }>();
 
-    const response = await getHostView(potId, cookie);
+    const response = await getPotView(potId, cookie);
 
     expect(response.status).toBe(200);
   });
@@ -297,7 +298,7 @@ describe("奉行向けの鍋の読み出し", () => {
   it("Cookie もセッションもなければ 404 を返す", async () => {
     const { potId } = await openAsGuest();
 
-    expect((await getHostView(potId)).status).toBe(404);
+    expect((await getPotView(potId)).status).toBe(404);
   });
 
   it("別のユーザーのセッションでは 404 を返す", async () => {
@@ -305,7 +306,7 @@ describe("奉行向けの鍋の読み出し", () => {
     const hanako = await signIn("github", { id: "200", email: "hanako@example.com" });
     const { potId } = await (await openPot({ cookie: taro.cookie })).json<{ potId: string }>();
 
-    expect((await getHostView(potId, hanako.cookie)).status).toBe(404);
+    expect((await getPotView(potId, hanako.cookie)).status).toBe(404);
   });
 
   it("別の鍋のゲストトークンでは 404 を返す", async () => {
@@ -313,7 +314,7 @@ describe("奉行向けの鍋の読み出し", () => {
     const second = await openAsGuest();
     const stolen = `guest-${second.potId}=${first.cookie.split("=")[1]}`;
 
-    expect((await getHostView(second.potId, stolen)).status).toBe(404);
+    expect((await getPotView(second.potId, stolen)).status).toBe(404);
   });
 
   it.each([
@@ -321,7 +322,7 @@ describe("奉行向けの鍋の読み出し", () => {
     ["64桁でも、この名前空間のものでない ID", "0".repeat(64)],
     ["作られていない鍋の ID", exports.Pot.idFromName("nobody-opened-this").toString()],
   ])("%s は 404 を返す", async (_name, potId) => {
-    expect((await getHostView(potId)).status).toBe(404);
+    expect((await getPotView(potId)).status).toBe(404);
   });
 });
 
@@ -371,7 +372,7 @@ describe("招待トークンの応答のキャッシュ", () => {
   it("奉行向けの読み出しは、no-store を付けて返す", async () => {
     const { potId, cookie } = await openAsGuest();
 
-    const response = await getHostView(potId, cookie);
+    const response = await getPotView(potId, cookie);
 
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
@@ -416,7 +417,7 @@ describe("奉行向けの読み出しの回数制限", () => {
     const ip = crypto.randomUUID();
     const statuses: number[] = [];
     for (let i = 0; i < 61; i++) {
-      statuses.push((await getHostView(potId, cookie, ip)).status);
+      statuses.push((await getPotView(potId, cookie, ip)).status);
     }
 
     expect(statuses.slice(0, 60)).toEqual(Array(60).fill(200));
@@ -427,7 +428,7 @@ describe("奉行向けの読み出しの回数制限", () => {
     const { potId, cookie } = await openAsGuest();
     const ip = crypto.randomUUID();
     for (let i = 0; i < 10; i++) {
-      await getHostView(potId, cookie, ip);
+      await getPotView(potId, cookie, ip);
     }
 
     const response = await openPot({ ip, body: { ...validSettings, nickname: "太郎" } });
@@ -450,5 +451,437 @@ describe("IPv6 の回数制限", () => {
 
     expect(statuses.slice(0, 10)).toEqual(Array(10).fill(201));
     expect(statuses[10]).toBe(429);
+  });
+});
+
+type JoinOptions = { body?: unknown; cookie?: string; ip?: string };
+
+function joinPot(potId: string, { body, cookie = "", ip = crypto.randomUUID() }: JoinOptions = {}) {
+  return exports.default.fetch(`${origin}/api/pots/${potId}/members`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: origin,
+      Cookie: cookie,
+      "cf-connecting-ip": ip,
+    },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+async function openPotForJoin(settings: Record<string, unknown> = {}) {
+  const host = await openAsGuest("奉行太郎", settings);
+  const view = await (await getPotView(host.potId, host.cookie)).json<{ inviteToken: string }>();
+  return { ...host, inviteToken: view.inviteToken };
+}
+
+async function joinAsGuest(
+  pot: { potId: string; inviteToken: string },
+  nickname = "ゲスト花子",
+  options: JoinOptions = {},
+) {
+  const response = await joinPot(pot.potId, {
+    ...options,
+    body: { inviteToken: pot.inviteToken, nickname },
+  });
+  const setCookie = response.headers.getSetCookie()[0] ?? "";
+  return { response, setCookie, cookie: setCookie.split(";")[0] ?? "" };
+}
+
+const setStatus = (potId: string, status: string) =>
+  runInDurableObject(exports.Pot.get(exports.Pot.idFromString(potId)), (_instance, state) =>
+    state.storage.sql.exec("UPDATE pot SET status = ?", status),
+  );
+
+describe("鍋に参加する（ゲスト）", () => {
+  it("201 で、鍋の ID を返す", async () => {
+    const pot = await openPotForJoin();
+
+    const { response } = await joinAsGuest(pot);
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ potId: pot.potId });
+  });
+
+  it("ニックネームで、奉行でない参加者を、奉行の次の席に作る", async () => {
+    const pot = await openPotForJoin();
+
+    await joinAsGuest(pot, "ゲスト花子");
+
+    expect(await members(pot.potId)).toEqual([
+      expect.objectContaining({ nickname: "奉行太郎", seat: 0, isHost: 1 }),
+      {
+        userId: null,
+        nickname: "ゲスト花子",
+        seat: 1,
+        isHost: 0,
+        digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
+    ]);
+  });
+
+  it("席順は、参加した順に連番になる", async () => {
+    const pot = await openPotForJoin();
+
+    await joinAsGuest(pot, "二番");
+    await joinAsGuest(pot, "三番");
+    await joinAsGuest(pot, "四番");
+
+    expect((await members(pot.potId)).map((member) => member.seat)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("同じニックネームでも、参加できる", async () => {
+    const pot = await openPotForJoin();
+
+    const { response } = await joinAsGuest(pot, "奉行太郎");
+
+    expect(response.status).toBe(201);
+    expect((await members(pot.potId)).map((member) => member.nickname)).toEqual([
+      "奉行太郎",
+      "奉行太郎",
+    ]);
+  });
+
+  it("ゲストトークンを、その鍋の経路だけに送る HttpOnly の Cookie で渡し、ダイジェストだけを保存する", async () => {
+    const pot = await openPotForJoin();
+
+    const { setCookie, cookie } = await joinAsGuest(pot);
+
+    expect(setCookie).toMatch(new RegExp(`^guest-${pot.potId}=[\\w-]{43};`));
+    expect(setCookie).toContain(`Path=/api/pots/${pot.potId}`);
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Strict");
+    expect(setCookie).toContain("Max-Age=86400");
+    const token = cookie.split("=")[1] ?? "";
+    expect((await members(pot.potId))[1]?.digest).toBe(await digestGuestToken(token));
+    expect(JSON.stringify(await members(pot.potId))).not.toContain(token);
+  });
+
+  it.each([
+    ["ニックネームがない", undefined],
+    ["空", ""],
+    ["空白だけ", "   "],
+    ["21文字", "あ".repeat(21)],
+    ["改行を含む", "ゲスト\n花子"],
+  ])("ニックネームが不正（%s）なら、400 で断り、参加者を作らない", async (_name, nickname) => {
+    const pot = await openPotForJoin();
+
+    const response = await joinPot(pot.potId, { body: { inviteToken: pot.inviteToken, nickname } });
+
+    expect(response.status).toBe(400);
+    expect(await members(pot.potId)).toHaveLength(1);
+  });
+
+  it.each([
+    ["招待トークンがない", { nickname: "花子" }],
+    ["招待トークンが文字列でない", { inviteToken: 1, nickname: "花子" }],
+    ["招待トークンの形式が違う", { inviteToken: "short", nickname: "花子" }],
+    ["知らない項目がある", { inviteToken: "x".repeat(33), nickname: "花子", isHost: true }],
+    ["JSON でない", "not json"],
+  ])("本文が不正（%s）なら 400 を返す", async (_name, body) => {
+    const pot = await openPotForJoin();
+
+    expect((await joinPot(pot.potId, { body })).status).toBe(400);
+  });
+
+  it("招待トークンが違えば、鍋の ID を知っていても、404 で断り、参加者を作らない", async () => {
+    const pot = await openPotForJoin();
+
+    const { response } = await joinAsGuest({ ...pot, inviteToken: "x".repeat(33) });
+
+    expect(response.status).toBe(404);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(await members(pot.potId)).toHaveLength(1);
+  });
+
+  it.each([
+    ["形式が違う ID", "not-a-pot-id"],
+    ["作られていない鍋の ID", exports.Pot.idFromName("nobody-opened-this").toString()],
+  ])("%s は 404 を返す", async (_name, potId) => {
+    const response = await joinPot(potId, {
+      body: { inviteToken: "x".repeat(33), nickname: "花子" },
+    });
+
+    expect(response.status).toBe(404);
+  });
+
+  it("大きすぎる本文は、読む前に 413 で断る", async () => {
+    const pot = await openPotForJoin();
+
+    const response = await joinPot(pot.potId, {
+      body: { inviteToken: pot.inviteToken, nickname: "あ".repeat(3000) },
+    });
+
+    expect(response.status).toBe(413);
+  });
+});
+
+describe("鍋に参加する（ログイン）", () => {
+  it("表示名で参加者を作り、ゲストの Cookie を渡さない", async () => {
+    const pot = await openPotForJoin();
+    const { cookie } = await signIn("github", { id: "100", name: "Taro" });
+
+    const response = await joinPot(pot.potId, {
+      cookie,
+      body: { inviteToken: pot.inviteToken, nickname: "偽名" },
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    const user = await env.DB.prepare("SELECT id FROM user").first<{ id: string }>();
+    expect((await members(pot.potId))[1]).toEqual({
+      userId: user?.id,
+      nickname: "Taro",
+      seat: 1,
+      isHost: 0,
+      digest: null,
+    });
+  });
+
+  it("ニックネームがなくても参加できる", async () => {
+    const pot = await openPotForJoin();
+    const { cookie } = await signIn("github");
+
+    const response = await joinPot(pot.potId, { cookie, body: { inviteToken: pot.inviteToken } });
+
+    expect(response.status).toBe(201);
+  });
+});
+
+describe("参加済みの人が、もう一度参加する", () => {
+  it("ログインユーザーは、200 を返し、参加者を増やさない", async () => {
+    const pot = await openPotForJoin();
+    const { cookie } = await signIn("github");
+    const body = { inviteToken: pot.inviteToken };
+    await joinPot(pot.potId, { cookie, body });
+
+    const again = await joinPot(pot.potId, { cookie, body });
+
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ potId: pot.potId });
+    expect(await members(pot.potId)).toHaveLength(2);
+  });
+
+  it("ゲストは、Cookie があれば、ニックネームがなくても、200 を返し、参加者を増やさない", async () => {
+    const pot = await openPotForJoin();
+    const guest = await joinAsGuest(pot);
+
+    const again = await joinPot(pot.potId, {
+      cookie: guest.cookie,
+      body: { inviteToken: pot.inviteToken },
+    });
+
+    expect(again.status).toBe(200);
+    expect(again.headers.getSetCookie()).toEqual([]);
+    expect(await members(pot.potId)).toHaveLength(2);
+  });
+
+  it("奉行本人も、200 を返し、参加者を増やさない", async () => {
+    const pot = await openPotForJoin();
+
+    const again = await joinPot(pot.potId, {
+      cookie: pot.cookie,
+      body: { inviteToken: pot.inviteToken },
+    });
+
+    expect(again.status).toBe(200);
+    expect(await members(pot.potId)).toHaveLength(1);
+  });
+
+  it("招待トークンが違っても、参加済みなら 200 を返す（本人がすでに知っている鍋の ID だけを返す）", async () => {
+    const pot = await openPotForJoin();
+    const guest = await joinAsGuest(pot);
+
+    const again = await joinPot(pot.potId, {
+      cookie: guest.cookie,
+      body: { inviteToken: "x".repeat(33) },
+    });
+
+    expect(again.status).toBe(200);
+    expect(await members(pot.potId)).toHaveLength(2);
+  });
+
+  it("満員や開始後でも、参加済みなら 200 を返す", async () => {
+    const pot = await openPotForJoin({ capacity: 2 });
+    const guest = await joinAsGuest(pot);
+    await setStatus(pot.potId, "playing");
+
+    const again = await joinPot(pot.potId, {
+      cookie: guest.cookie,
+      body: { inviteToken: pot.inviteToken },
+    });
+
+    expect(again.status).toBe(200);
+  });
+});
+
+describe("定員と開始後の参加", () => {
+  it("設定した人数を超える参加は、409 で断り、参加者を作らず、Cookie も渡さない", async () => {
+    const pot = await openPotForJoin({ capacity: 2 });
+    await joinAsGuest(pot, "二人目");
+
+    const { response } = await joinAsGuest(pot, "三人目");
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "Conflict" });
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(await members(pot.potId)).toHaveLength(2);
+  });
+
+  it("同時に参加しても、設定した人数を超えない", async () => {
+    const pot = await openPotForJoin({ capacity: 3 });
+
+    const results = await Promise.all(
+      Array.from({ length: 6 }, (_, index) => joinAsGuest(pot, `ゲスト${index}`)),
+    );
+
+    expect(results.map(({ response }) => response.status).sort()).toEqual([
+      201, 201, 409, 409, 409, 409,
+    ]);
+    expect((await members(pot.potId)).map((member) => member.seat).sort()).toEqual([0, 1, 2]);
+  });
+
+  it("ログインしたユーザーも、満員なら 409 で断る", async () => {
+    const pot = await openPotForJoin({ capacity: 2 });
+    await joinAsGuest(pot, "二人目");
+    const { cookie } = await signIn("github");
+
+    const response = await joinPot(pot.potId, { cookie, body: { inviteToken: pot.inviteToken } });
+
+    expect(response.status).toBe(409);
+    expect(await members(pot.potId)).toHaveLength(2);
+  });
+
+  it.each(["playing", "finished"])("鍋が %s のときは、409 で断る", async (status) => {
+    const pot = await openPotForJoin();
+    await setStatus(pot.potId, status);
+
+    const { response } = await joinAsGuest(pot);
+
+    expect(response.status).toBe(409);
+    expect(await members(pot.potId)).toHaveLength(1);
+  });
+});
+
+describe("鍋の読み出し（参加者）", () => {
+  it("ログイン中の人が、同じ端末のゲストの Cookie も持っているときは、ユーザー ID の参加者を返す", async () => {
+    const pot = await openPotForJoin();
+    const guest = await joinAsGuest(pot, "ゲスト花子");
+    const { cookie: sessionCookie } = await signIn("github", { name: "Taro" });
+    await joinPot(pot.potId, {
+      cookie: sessionCookie,
+      body: { inviteToken: pot.inviteToken },
+    });
+
+    const response = await getPotView(pot.potId, `${sessionCookie}; ${guest.cookie}`);
+
+    expect(await response.json()).toEqual(expect.objectContaining({ nickname: "Taro" }));
+  });
+
+  it("奉行以外の参加者には、自分のニックネームと、奉行名・人数だけを返す", async () => {
+    const pot = await openPotForJoin({ capacity: 3 });
+    const guest = await joinAsGuest(pot, "ゲスト花子");
+
+    const response = await getPotView(pot.potId, guest.cookie);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      role: "member",
+      nickname: "ゲスト花子",
+      hostName: "奉行太郎",
+      capacity: 3,
+      memberCount: 2,
+    });
+  });
+
+  it("参加者には、招待トークンもダイジェストも、ほかの参加者の名前も返さない", async () => {
+    const pot = await openPotForJoin();
+    await joinAsGuest(pot, "ほかの人");
+    const guest = await joinAsGuest(pot, "ゲスト花子");
+
+    const body = await (await getPotView(pot.potId, guest.cookie)).text();
+
+    expect(body).not.toContain(pot.inviteToken);
+    expect(body).not.toContain("ほかの人");
+    expect(body).not.toContain("digest");
+    expect(body).not.toContain(guest.cookie.split("=")[1] ?? "");
+  });
+
+  it("参加していない人には 404 を返す", async () => {
+    const pot = await openPotForJoin();
+    await joinAsGuest(pot);
+
+    expect((await getPotView(pot.potId)).status).toBe(404);
+  });
+
+  it("別の鍋の参加者のゲストトークンでは 404 を返す", async () => {
+    const first = await openPotForJoin();
+    const second = await openPotForJoin();
+    const guest = await joinAsGuest(first);
+    const stolen = `guest-${second.potId}=${guest.cookie.split("=")[1]}`;
+
+    expect((await getPotView(second.potId, stolen)).status).toBe(404);
+  });
+});
+
+describe("参加の経路", () => {
+  it("POST 以外のメソッドは、405 と Allow で断る", async () => {
+    const pot = await openPotForJoin();
+
+    const response = await exports.default.fetch(`${origin}/api/pots/${pot.potId}/members`, {
+      method: "GET",
+      headers: { "cf-connecting-ip": crypto.randomUUID() },
+    });
+
+    expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe("POST");
+  });
+});
+
+describe("参加の回数制限", () => {
+  it("同じ IP から60秒に10回を超えると 429 を返す", async () => {
+    const pot = await openPotForJoin({ capacity: 4 });
+    const ip = crypto.randomUUID();
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      statuses.push((await joinAsGuest(pot, "ゲスト", { ip })).response.status);
+    }
+
+    expect(statuses.slice(0, 3)).toEqual([201, 201, 201]);
+    expect(statuses.slice(3, 10)).toEqual(Array(7).fill(409));
+    expect(statuses[10]).toBe(429);
+  });
+
+  it("不正な本文も、回数に数える", async () => {
+    const pot = await openPotForJoin();
+    const ip = crypto.randomUUID();
+    for (let i = 0; i < 10; i++) {
+      await joinPot(pot.potId, { ip, body: "not json" });
+    }
+
+    expect((await joinAsGuest(pot, "ゲスト", { ip })).response.status).toBe(429);
+  });
+
+  it("鍋を開く回数や読み出しの回数とは、別に数える", async () => {
+    const pot = await openPotForJoin();
+    const ip = crypto.randomUUID();
+    for (let i = 0; i < 10; i++) {
+      await getPotView(pot.potId, pot.cookie, ip);
+      await openPot({ ip });
+    }
+
+    expect((await joinAsGuest(pot, "ゲスト", { ip })).response.status).toBe(201);
+  });
+
+  it("超えたときの本文は、ほかのエラーと同じ形で返す", async () => {
+    const pot = await openPotForJoin();
+    const ip = crypto.randomUUID();
+    for (let i = 0; i < 10; i++) {
+      await joinPot(pot.potId, { ip, body: "not json" });
+    }
+
+    const { response } = await joinAsGuest(pot, "ゲスト", { ip });
+
+    expect(await response.json()).toEqual({ error: "Too Many Requests" });
   });
 });

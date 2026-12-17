@@ -18,7 +18,7 @@ describe("LoginButtons", () => {
       provider,
       callbackURL: "/join/example?login=success",
       errorCallbackURL: "/login?returnTo=%2Fjoin%2Fexample",
-      newUserCallbackURL: "/settings?welcome=true&login=success",
+      newUserCallbackURL: "/settings?welcome=true&returnTo=%2Fjoin%2Fexample&login=success",
     });
   });
 
@@ -31,7 +31,7 @@ describe("LoginButtons", () => {
       provider: "github",
       callbackURL: "/a?b=1&login=success",
       errorCallbackURL: "/login?returnTo=%2Fa%3Fb%3D1",
-      newUserCallbackURL: "/settings?welcome=true&login=success",
+      newUserCallbackURL: "/settings?welcome=true&returnTo=%2Fa%3Fb%3D1&login=success",
     });
   });
 
@@ -49,11 +49,11 @@ describe("LoginButtons", () => {
   });
 
   it.each([
-    ["/a#x", "/a?login=success#x", "/login?returnTo=%2Fa%23x"],
-    ["/a?b=1#x", "/a?b=1&login=success#x", "/login?returnTo=%2Fa%3Fb%3D1%23x"],
+    ["/a#x", "/a?login=success#x", "/login?returnTo=%2Fa%23x", "%2Fa%23x"],
+    ["/a?b=1#x", "/a?b=1&login=success#x", "/login?returnTo=%2Fa%3Fb%3D1%23x", "%2Fa%3Fb%3D1%23x"],
   ])(
     "戻り先「%s」にフラグメントがあるときは、ログイン成功の目印をフラグメントの前に付ける",
-    (returnTo, callbackURL, errorCallbackURL) => {
+    (returnTo, callbackURL, errorCallbackURL, encodedReturnTo) => {
       render(<LoginButtons returnTo={returnTo} />);
 
       fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));
@@ -62,10 +62,22 @@ describe("LoginButtons", () => {
         provider: "github",
         callbackURL,
         errorCallbackURL,
-        newUserCallbackURL: "/settings?welcome=true&login=success",
+        newUserCallbackURL: `/settings?welcome=true&returnTo=${encodedReturnTo}&login=success`,
       });
     },
   );
+
+  it("戻り先が「/」でないときは、新規ユーザーが設定画面のあとに戻れるよう、戻り先を渡す", () => {
+    render(<LoginButtons returnTo="/join/abc" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Google でログイン" }));
+
+    expect(authClient.signIn.social).toHaveBeenCalledWith(
+      expect.objectContaining({
+        newUserCallbackURL: "/settings?welcome=true&returnTo=%2Fjoin%2Fabc&login=success",
+      }),
+    );
+  });
 
   const logos = (name: string) =>
     Array.from(screen.getByRole("button", { name }).querySelectorAll("img"), (image) =>

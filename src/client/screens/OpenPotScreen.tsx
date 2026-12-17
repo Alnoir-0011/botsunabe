@@ -7,15 +7,13 @@ import {
   parsePotSettings,
   potLimits,
 } from "../../shared/pot-settings.ts";
-import { maxUserNameLength, parseUserName, type UserNameError } from "../../shared/user-name.ts";
+import { parseUserName, type UserNameError } from "../../shared/user-name.ts";
+import { NicknameField } from "../components/NicknameField.tsx";
 import { Screen } from "../components/Screen.tsx";
 import { SessionCheckFailed } from "../components/SessionCheckFailed.tsx";
 import { Spinner } from "../components/Spinner.tsx";
-import { authClient } from "../lib/authClient.ts";
 import { openPot, PotsApiError } from "../lib/potsApi.ts";
-
-const inputClass =
-  "mt-1 block w-full rounded-lg border border-ink/40 bg-card px-3 py-2 text-card-ink";
+import { useSessionCheck } from "../lib/useSessionCheck.ts";
 
 const choiceClass =
   "flex cursor-pointer items-center justify-center rounded-xl border border-ink/40 px-3 py-2 text-center has-checked:border-accent has-checked:bg-accent has-checked:font-bold has-checked:text-accent-ink has-focus-visible:outline-2 has-focus-visible:outline-offset-2";
@@ -27,12 +25,6 @@ const drawnCardOptions: { value: DrawnCardPolicy; label: string; description: st
   { value: "keep", label: "残す", description: "引かれた札も、その鍋の手札に戻ります" },
   { value: "remove", label: "消す", description: "引かれた札は、その鍋では1回だけ使います" },
 ];
-
-const nicknameMessages: Record<UserNameError, string> = {
-  empty: "ニックネームを入力してください。",
-  forbidden: "ニックネームに、改行や使えない文字が含まれています。",
-  tooLong: `ニックネームは${maxUserNameLength}文字以内で入力してください。絵文字などは、複数の文字に数えることがあります。`,
-};
 
 function failureMessage(error: unknown) {
   if (error instanceof PotsApiError && error.status === 429) {
@@ -88,7 +80,7 @@ function Choices({
 
 export function OpenPotScreen() {
   const navigate = useNavigate();
-  const { data: session, isPending, error: sessionError, refetch } = authClient.useSession();
+  const { sessionChecked, sessionCheckFailed, asGuest, refetch } = useSessionCheck();
   const [settings, setSettings] = useState<PotSettings>({
     capacity: 4,
     rounds: 3,
@@ -98,15 +90,6 @@ export function OpenPotScreen() {
   const [nickname, setNickname] = useState("");
   const [nicknameError, setNicknameError] = useState<UserNameError>();
   const [failure, setFailure] = useState<string>();
-
-  // isPending だけで出し分けないのは、タブに戻るたびに取り直しが走り、入力中のニックネーム欄が消えるため
-  const [sessionChecked, setSessionChecked] = useState(!isPending && !sessionError);
-  if (!isPending && !sessionError && !sessionChecked) {
-    setSessionChecked(true);
-  }
-  // 確認に失敗したまま未ログインとみなさないのは、ログイン中の人にニックネームを求め、本文のニックネームを無視される形になるため
-  const sessionCheckFailed = !isPending && !sessionChecked && !session && Boolean(sessionError);
-  const asGuest = sessionChecked && !session;
 
   // isPending を使わないのは、useMutation の状態の反映が次の描画まで遅れ、素早く2回押すと鍋が2つできるため
   const [submitted, setSubmitted] = useState(false);
@@ -215,28 +198,12 @@ export function OpenPotScreen() {
         </fieldset>
         {sessionCheckFailed && <SessionCheckFailed onRetry={() => refetch()} />}
         {asGuest && (
-          <div>
-            <label htmlFor="nickname">ニックネーム</label>
-            {/* maxLength を付けないのは、数え方が違い、絵文字などが上限より手前で入らなくなるため */}
-            <input
-              id="nickname"
-              type="text"
-              className={inputClass}
-              value={nickname}
-              readOnly={busy}
-              aria-invalid={nicknameError ? true : undefined}
-              aria-describedby={nicknameError ? "nickname-error" : undefined}
-              onChange={(event) => setNickname(event.target.value)}
-            />
-            <p className="mt-1 text-sm text-ink/70">
-              ログインしていないので、鍋の中ではこの名前で表示されます。
-            </p>
-            {nicknameError && (
-              <p id="nickname-error" role="alert" className="text-sm">
-                {nicknameMessages[nicknameError]}
-              </p>
-            )}
-          </div>
+          <NicknameField
+            value={nickname}
+            onChange={setNickname}
+            readOnly={busy}
+            error={nicknameError}
+          />
         )}
         {failure !== undefined && <p role="alert">{failure}</p>}
         <button

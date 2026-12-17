@@ -79,7 +79,7 @@ function UserNameForm({ currentName }: { currentName: string }) {
 }
 
 export function SettingsScreen() {
-  const { welcome } = route.useSearch();
+  const { welcome, returnTo } = route.useSearch();
 
   return (
     <Screen title="設定">
@@ -96,6 +96,14 @@ export function SettingsScreen() {
           )
         }
       </SessionGate>
+      {returnTo !== undefined && (
+        <p className="mt-6">
+          {/* Link でなく a にするのは、戻り先が型付きの経路でなく、parseReturnTo を通した同じオリジンのパスのため */}
+          <a href={returnTo} className="underline">
+            ログインする前の画面に戻る
+          </a>
+        </p>
+      )}
       <p className="mt-6">
         <Link to="/cards" className="underline">
           手札置き場へ

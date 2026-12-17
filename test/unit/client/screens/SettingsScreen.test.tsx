@@ -242,6 +242,31 @@ describe("設定", () => {
     ).toBeInTheDocument();
   });
 
+  it("戻り先が付いているときは、元の画面へ戻るリンクを出す", async () => {
+    logInAs("Taro");
+
+    await renderAt("/settings?welcome=true&returnTo=%2Fjoin%2Fabc");
+
+    expect(screen.getByRole("link", { name: "ログインする前の画面に戻る" })).toHaveAttribute(
+      "href",
+      "/join/abc",
+    );
+  });
+
+  it.each([
+    ["戻り先がない", "/settings?welcome=true"],
+    ["戻り先が別のオリジン", "/settings?welcome=true&returnTo=%2F%2Fevil.example"],
+    ["戻り先が API", "/settings?welcome=true&returnTo=%2Fapi%2Fauth%2Fsign-out"],
+  ])("%sときは、元の画面へ戻るリンクを出さない", async (_name, path) => {
+    logInAs("Taro");
+
+    await renderAt(path);
+
+    expect(
+      screen.queryByRole("link", { name: "ログインする前の画面に戻る" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("あとから開いたときは、確認を促さない", async () => {
     logInAs("Taro");
 

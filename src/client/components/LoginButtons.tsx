@@ -25,6 +25,12 @@ function withLoginSuccess(path: string) {
   return `${body}${body.includes("?") ? "&" : "?"}login=success${fragment}`;
 }
 
+function toWelcomePath(returnTo: string) {
+  return returnTo === "/"
+    ? "/settings?welcome=true"
+    : `/settings?welcome=true&returnTo=${encodeURIComponent(returnTo)}`;
+}
+
 function toLoginErrorPath(returnTo: string) {
   return returnTo === "/" ? "/login" : `/login?returnTo=${encodeURIComponent(returnTo)}`;
 }
@@ -56,7 +62,7 @@ export function LoginButtons({ returnTo }: Props) {
         provider,
         callbackURL: withLoginSuccess(returnTo),
         errorCallbackURL: toLoginErrorPath(returnTo),
-        newUserCallbackURL: withLoginSuccess("/settings?welcome=true"),
+        newUserCallbackURL: withLoginSuccess(toWelcomePath(returnTo)),
       })
       .then(
         ({ error }) => !error,

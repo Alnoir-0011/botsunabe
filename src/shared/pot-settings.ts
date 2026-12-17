@@ -19,7 +19,34 @@ export type PotSettings = {
 export const waitingTimeoutMinutes = 30;
 
 // 奉行にだけ返す、鍋の設定と招待トークン
-export type HostView = PotSettings & { inviteToken: string };
+export type HostView = PotSettings & { role: "host"; inviteToken: string };
+
+// 奉行以外の参加者に返す。招待トークンと、ほかの参加者の情報は含めない
+export type MemberView = {
+  role: "member";
+  nickname: string;
+  hostName: string;
+  capacity: number;
+  memberCount: number;
+};
+
+export type PotView = HostView | MemberView;
+
+export const inviteStatuses = ["open", "full", "started"] as const;
+
+export type InviteStatus = (typeof inviteStatuses)[number];
+
+// 招待トークンを知っている人に返す。ほかの参加者の名前は含めない
+export type InviteView = {
+  potId: string;
+  hostName: string;
+  capacity: number;
+  memberCount: number;
+  status: InviteStatus;
+};
+
+// 招待トークン（16バイトの乱数の base64url 22文字と、署名11文字）の形式。Worker が DO を呼ぶ前の検査に使う
+export const inviteTokenPattern = /^[\w-]{33}$/;
 
 export type PotSettingsField = "capacity" | "rounds" | "handSize" | "drawnCards";
 

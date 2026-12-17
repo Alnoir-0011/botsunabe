@@ -17,6 +17,15 @@ const genericMessage = "ログインできませんでした。もう一度お�
 const notLinkedMessage =
   "このメールアドレスは、別の方法で登録されています。前回と同じ方法でログインしてください。";
 
+// /join/example を開くとき、招待の取得を終わらせないのは、取得の失敗の表示が、ここで確かめる role="alert" と混ざるため
+beforeEach(() => {
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 // 未ログインの確認に保護対象の経路（/ や /settings）を使わないのは、/login へ移り、検索パラメーターが変わるため
 async function renderAt(path: string) {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));

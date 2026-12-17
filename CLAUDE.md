@@ -73,7 +73,7 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。静的アセットの `public/_headers` で付けます
 - `/api/` のレスポンスには、`src/worker/api-headers.ts` が `Cache-Control: no-store` と `X-Content-Type-Options: nosniff` を付けます（`_headers` は Worker のレスポンスにかからないため）
 - API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）。Hono は GET の経路に HEAD でも応答し、`Allow` にも HEAD を含めます
-- API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`400`、`401`、`403`、`404`、`405`、`413`、`429`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
+- API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`400`、`401`、`403`、`404`、`405`、`409`、`413`、`429`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
 
 ### ログイン
 
@@ -87,7 +87,7 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - GitHub と Google の API は呼ばないので、アクセストークン、更新用のトークン、ID トークンは保存しません（`databaseHooks.account` で `null` にします）。`encryptOAuthTokens` は、フックを通らない書き込みに備えて残しています
 - 表示名は `/api/auth/update-user` で変えます。この経路は `image` も受け付けるので、`hooks.before` で本文を `name` だけに限ります（Zod の `strictObject`）。この検査はセッションの確認より先に動くので、巨大な入力は、1文字ずつ数える前に長さで断ります。better-auth のほかの項目を変えられるようにするときも、この検査を通します
 - 表示名の制約（前後の空白を除いて1〜20コードポイント。改行、制御文字、見えない書式文字は不可。ただし、語や絵文字をつなぐ U+200C と U+200D は使える）は `src/shared/user-name.ts` にあり、Worker と画面の両方で使います。ユーザーを作るときは、ログイン先の名前を同じ制約に整えます（`databaseHooks.user.create.before`）。`/update-user` を通らない更新にも、`databaseHooks.user.update.before` で同じ整形をかけます。保存される表示名は常に制約内です
-- 新規ユーザーは、`signIn.social` の `newUserCallbackURL` で `/settings?welcome=true&login=success` へ移します（`LoginButtons`。`login=success` は、ログイン成功のトーストを出す目印です。「画面」の章を参照）。戻り先（`returnTo`）には戻らないので、招待 URL からのログインを作るとき（#8）に扱います
+- 新規ユーザーは、`signIn.social` の `newUserCallbackURL` で `/settings?welcome=true&login=success` へ移します（`LoginButtons`。`login=success` は、ログイン成功のトーストを出す目印です。「画面」の章を参照）。戻り先（`returnTo`）が `/` でないときは、`returnTo=<エンコード済み>` も付け、設定画面の「ログインする前の画面に戻る」から戻れます（招待URLからのログインのため。`/settings` の `validateSearch` が `parseReturnTo` を通し、不正な値は省かずに `undefined` で返します。省くと、親の経路が通した検査前の値が残るためです）
 - ログインはリダイレクト方式だけです。Google の ID トークンを直接送る方式（`disableIdTokenSignIn`）と、ログインの開始で `scopes` を指定する要求は拒否します
 - IP アドレスは `cf-connecting-ip` から取ります
 - **レート制限は、今は本番で効きません。** better-auth の既定は `NODE_ENV` が `production` のときだけ有効で、Worker では `NODE_ENV` を設定していないためです。方式は本番の準備（#20）で決めます
@@ -105,7 +105,7 @@ pnpm run db:generate
 
 - 本番の準備（#20）では、次を行います
   - GitHub と Google の OAuth アプリを本番用に登録し、`BETTER_AUTH_URL` を本番のオリジンにする（`https` でないと Cookie に `Secure` が付きません）
-  - 鍋を開く API（1 IP あたり60秒に10回）と奉行向けの読み出し（60秒に60回）の回数制限（Workers Rate Limiting）の値を、実際の使われ方に合わせて見直す。同じ Wi-Fi の4人が別々の鍋を開いても足りる値にする。Cloudflare 上のバインディングは、`cloudflare.config.ts` の `OPEN_POT_LIMITER`（名前空間 `1001`）と `READ_POT_LIMITER`（`1002`）。Workers Rate Limiting はロケーションごとの近似値で、厳密な上限ではない。IP を変えられる相手（IPv6 の別の /64、プロキシ）には、IP ごとの数えでは防ぎきれない。未ログインで DO を作れる点も含めて、IP によらない上限（Turnstile、DO の総数の上限など）を要るかどうか決める
+  - 鍋を開く API（1 IP あたり60秒に10回）と鍋と招待の読み出し（60秒に60回）の回数制限（Workers Rate Limiting）の値を、実際の使われ方に合わせて見直す。同じ Wi-Fi の4人が別々の鍋を開いても足りる値にする。参加の回数制限（60秒に10回）も、同じ Wi-Fi の4人が続けて参加できる値かを見直す。Cloudflare 上のバインディングは、`cloudflare.config.ts` の `OPEN_POT_LIMITER`（名前空間 `1001`）、`READ_POT_LIMITER`（`1002`）、`JOIN_POT_LIMITER`（`1003`）。Workers Rate Limiting はロケーションごとの近似値で、厳密な上限ではない。IP を変えられる相手（IPv6 の別の /64、プロキシ）には、IP ごとの数えでは防ぎきれない。未ログインで DO を作れる点も含めて、IP によらない上限（Turnstile、DO の総数の上限など）を要るかどうか決める
   - デプロイ後に、本番で次の2点を確かめる（どちらも本番でないと確かめられない）
     - `curl -I http://<本番のホスト>/` で、http が https へリダイレクトされるか。http のまま応答が返るなら、ゲストの Cookie（`pots.ts` の `secure`）がリクエスト URL の https だけを根拠にしているため、`Secure` が付かない恐れがある。その場合は `BETTER_AUTH_URL` を根拠にそろえる
     - `/api/pots` に `cf-connecting-ip` が付いて届くか。付かないと、全員が `unknown` の1つの枠を共有し、すぐ `429` になる（dev では、ヘッダーなしだと `unknown` に集まることを確かめた）
@@ -156,8 +156,8 @@ pnpm run db:generate
 - `PotRoom` は今、経路から `waiting` と `potId` を受け取ります（段階は固定）。サーバーの鍋の状態との対応付けは、鍋の状態を実装するときに決めます
 - `/api/` の下への移動は、ルーターの `Link` ではなく `<a href>` を使います。ログインはリンクではなく `authClient.signIn.social`（`POST`）で始めます。ボタンは `LoginButtons` で、戻り先は `returnTo` に渡します
 - 経路に ID を足したら、`beforeLoad` で `src/client/lib/rejectUnsafeId.ts` を呼びます。ルーターは `%2F` を `/` に戻して渡すため、そのまま API の URL に埋め込むと別の経路を呼べます。URL を組み立てるときは `encodeURIComponent` も通します
-- 招待トークンは URL に残ります。参加の画面を作るときは、参加できたら `replace` で鍋の部屋へ移り、履歴に `/join/...` を残しません
-- ログインの戻り先（`returnTo`）は、認可の開始時に D1 の `verification` に平文で保存されます。参加の画面で `/join/<招待トークン>` を渡すときは、招待トークンが D1 に残る点を踏まえて決めます
+- 招待トークンは URL に残ります。参加できたら `replace` で鍋の部屋へ移り、履歴に `/join/...` を残しません（「招待・参加」の章）
+- ログインの戻り先（`returnTo`）は、認可の開始時に D1 の `verification` に平文で保存されます。参加の画面（S-03）は `/join/<招待トークン>` を渡すので、招待トークンが D1 に一時的に残ります。開始されない鍋は30分で削除されるため、受け入れています
 - ログインのボタンは、[Google のブランドガイドライン](https://developers.google.com/identity/branding-guidelines)の Light テーマに合わせています。「G」ロゴ（`public/google-g.png`）は公式素材から切り出したもので、色や形を変えません。ログイン中も表示します。GitHub のボタンは同じ見た目にして、[GitHub の公式素材](https://brand.github.com/foundations/logo)の黒いマーク（`public/github-mark.svg`）を、色も形も変えずに付けます（改変しないため、このファイルは Biome の対象から外しています）
 - 検索パラメーターは、経路の `validateSearch` で型を決め、画面では `getRouteApi` で読みます。ログインの結果を伝える `?error=` と `?login=success` は、ルート（`__root.tsx`）の `validateSearch` で受け、`AppLayout` の hook（`useLoginResultToast`）が読んでトーストを出し、読んだらすぐ URL から消します（ほかのパラメーターは残します）。`error`、`error_description`、`login` は、1回の `navigate` でまとめて消します。別々に消すと、後の変更が先の変更を上書きして、片方が URL に残るためです。この `navigate` は `hash: true` で、URL の `#` 以降を保ちます（省くと、ルーターが `#` 以降を捨てます）。`error` と `error_description` は、ルート（`__root.tsx`）が全経路で受けて URL から消すので、ほかの経路の検索パラメーターに、同じ名前を使いません
 - ログイン成功の目印 `login=success` は、`LoginButtons` が `callbackURL`（成功の戻り先）と `newUserCallbackURL` にだけ付けます（`errorCallbackURL` には付けません）。戻り先に `#` があるときは、目印を `#` の前に付けます。OAuth の移動でページが読み直され、メモリ上のトーストは消えるため、URL で渡します。`useLoginResultToast` は、セッションの確認が終わるまで待ち（確認に失敗している間も待ちます。未ログインと同じに扱うと、ログインできているのに目印を捨てるため。`SessionGate` が出す再試行で取得できたら、そのとき処理します）、ログイン中のときだけ「ログインしました。」を出します。未ログインなら、何も出さずに目印だけ捨てます（URL を手で組み立てても出ません）。`success` 以外の値は `validateSearch` で捨てます
@@ -219,17 +219,41 @@ pnpm run db:generate
 | メソッド | 経路 | 動作 |
 | --- | --- | --- |
 | POST | `/api/pots` | 鍋を開いて `201` と `{ potId }` を返す。未ログインなら、ゲストトークンの Cookie も返す |
-| GET | `/api/pots/:potId` | 奉行にだけ、招待トークンと設定を返す。奉行以外、存在しない鍋、形式の違う `potId` は、すべて `404` |
+| GET | `/api/pots/:potId` | 参加者に、役割（`role`）つきの鍋のビューを返す。奉行には招待トークンと設定、奉行以外には自分のニックネームと奉行名・人数だけを返す。参加していない人、存在しない鍋、形式の違う `potId` は、すべて `404` |
 
 - 設定は、人数 2〜4、ラウンド数 1〜5、持ち込み枚数 ラウンド数〜7、引かれた札の扱い（`keep` 残す／`remove` 消す）です。検査は `src/shared/pot-settings.ts` の `parsePotSettings` にあり、Worker と画面の両方で使います。範囲外、型の違い、知らない項目は `400` です。本文が2KB を超えると、読む前に `413` です。DO のテーブルにも `CHECK` 制約を付けています（`pot` の人数・ラウンド数・持ち込み枚数の範囲、引かれた札の扱いと進行状態の値、1行だけであること。`member` の `user_id` とゲストのダイジェストのどちらか一方だけ）
 - 鍋を開く人（奉行）の名前は、ログイン中は表示名です。ログイン中に本文のニックネームが来ても無視します（画面の表示より後にログイン状態が変わりうるため）。未ログインでは、ニックネームが必須で、表示名と同じ制約（`parseUserName`）で検査します。S-02 は、未ログインのときだけニックネームの入力欄を出します
-- 鍋ごとに Durable Object を1つ作ります。招待トークン（16バイトの乱数、base64url の22文字）を DO の名前にし（`exports.Pot.getByName`）、鍋の部屋の URL の `potId` は DO の ID（`id.toString()`、64桁の16進数）です。参加は招待トークンから `getByName`、部屋は `idFromString(potId)` で、同じ DO に着きます。D1 に索引を持たず、部屋の URL から招待トークンは分かりません。形式が合っても、この名前空間の ID でない `potId` は `idFromString` が例外を投げるので、`404` にします
+- 鍋ごとに Durable Object を1つ作ります。招待トークン（16バイトの乱数の base64url 22文字と、HMAC の署名11文字。計33文字。「招待・参加」の章）を DO の名前にし（`exports.Pot.getByName`）、鍋の部屋の URL の `potId` は DO の ID（`id.toString()`、64桁の16進数）です。参加は招待トークンから `getByName`、部屋は `idFromString(potId)` で、同じ DO に着きます。D1 に索引を持たず、部屋の URL から招待トークンは分かりません。形式が合っても、この名前空間の ID でない `potId` は `idFromString` が例外を投げるので、`404` にします
 - 鍋と奉行の参加者は、DO の SQLite（`src/worker/pot/schema.ts` の `pot` と `member`）に、`Pot.open()` が1回の同期処理で書きます。開き済みの DO には何も書かず、`"alreadyOpened"` を返します。例外にしないのは、DO の中で投げた例外が、呼び出し側とは別に、未処理のエラーとして記録されるためです。128ビットの乱数の衝突は実際には起きないので、Worker は `500` にします
 - ゲストの奉行は、ゲストトークン（32バイトの乱数）で識別します。トークンは Cookie `guest-<potId>` で返し（`HttpOnly`、`SameSite=Strict`、`Path=/api/pots/<potId>`、24時間、https のときだけ `Secure`）、DO には SHA-256 のダイジェストだけを保存します。Path をその鍋の経路に限るのは、別の鍋の API にトークンを送らないためです。`SameSite=Strict` でも、Discord などから招待URLを開いたあとの API は同じサイトからの通信なので、Cookie は付きます。`localStorage` と `Authorization` ヘッダーにしないのは、WebSocket の接続（#8 以降）に Cookie が自動で付くためです。鍋ごとに Cookie が増えますが、24時間で切れ、鍋を開く回数も制限されるので、片付ける処理は作りません
-- 鍋を開く API は、本文を読む前に、IP ごとに回数を数えます（Workers Rate Limiting。`cf-connecting-ip` をキーにし、60秒に10回）。超えると `429`（`Too Many Requests`）です。不正な本文も数えます。キーは `src/worker/rate-limit-key.ts` の `rateLimitKey` で、IPv6 は先頭の64ビット（/64）にまとめます（1つの接続が /64 を丸ごと持ち、アドレスを変えて避けられるため）。奉行向けの読み出し（`GET /api/pots/:potId`）は、別のバインディング `READ_POT_LIMITER`（60秒に60回）で数え、招待URLの再取得が鍋を開く回数を使い切らないようにします。バインディングは `cloudflare.config.ts` にあり、Rate Limiting の期間は10秒か60秒だけです。テストは、呼び出しごとに `cf-connecting-ip` を変えます（同じ値だと、ほかのテストが回数を使い切ります）
+- 鍋を開く API は、本文を読む前に、IP ごとに回数を数えます（Workers Rate Limiting。`cf-connecting-ip` をキーにし、60秒に10回）。超えると `429`（`Too Many Requests`）です。不正な本文も数えます。キーは `src/worker/rate-limit-key.ts` の `rateLimitKey` で、IPv6 は先頭の64ビット（/64）にまとめます（1つの接続が /64 を丸ごと持ち、アドレスを変えて避けられるため）。鍋の読み出し（`GET /api/pots/:potId`、`GET /api/invites/:inviteToken`）は、別のバインディング `READ_POT_LIMITER`（60秒に60回）で数え、招待URLの再取得が鍋を開く回数を使い切らないようにします。バインディングは `cloudflare.config.ts` にあり、Rate Limiting の期間は10秒か60秒だけです。テストは、呼び出しごとに `cf-connecting-ip` を変えます（同じ値だと、ほかのテストが回数を使い切ります）
 - 作成から30分たっても待合のままの鍋は、DO のアラームで削除します（`Pot.alarm()`。`deleteAll()` のあと、テーブルを作り直します。作り直さないと、動き続ける DO がテーブルなしで失敗するためです。そのため、削除後も中身の空の DO が残ります。D1 に索引を持たないので、削除済みの DO を数える手段はありません）。期限は `src/shared/pot-settings.ts` の `waitingTimeoutMinutes` で、画面の案内（待合と404の文言）と共通です。未ログインで鍋を作れるので、開始されずに放置された鍋が溜まらないようにするためです。参加や操作では延ばしません。開始後の鍋は、アラームでは消しません（閉じる処理は #16）
-- 鍋の部屋（待合）は、奉行にだけ招待URLを出します（`GET /api/pots/:potId`）。参加者への表示は #9 です。招待トークンは、今は奉行にだけ返します
+- 鍋の部屋（待合）は、奉行にだけ招待URLを出します（`GET /api/pots/:potId`）。奉行以外の参加者には、参加したことと人数だけを出します。参加者の一覧と手札の枚数は #9 です。招待トークンは、奉行にだけ返します
 - S-02 は、開き終えたら `replace` で `/pots/$potId` へ移ります（戻るボタンで同じ設定の画面に戻り、もう1つ開かないため）。二重送信は、`useMutation` の `isPending` ではなく、自分で持つ `submitted` の state で止めます（`isPending` の反映は次の描画まで遅れ、素早く2回押すと、描画の前に2回目の送信が通り、鍋が2つできるため）。移動は `mutate` に渡すコールバックに置きます（画面を離れたあとに完了した結果で、別の画面へ移さないため）。ログイン状態を確かめられなかったときは、未ログインとみなさず、再確認を出します（ログイン中の人に、使われないニックネームを求めないため）
+
+### 招待・参加（F-04）
+
+招待URL（`/join/$inviteToken`、S-03）から、ログインユーザーはアカウントで、未ログインの人はニックネームだけのゲストで参加します。API は `src/worker/invites.ts` と `src/worker/pots.ts` です。
+
+| メソッド | 経路 | 動作 |
+| --- | --- | --- |
+| GET | `/api/invites/:inviteToken` | 鍋があれば `200` と `{ potId, hostName, capacity, memberCount, status }` を返す。`status` は `open`（参加できる）、`full`（満員）、`started`（開始済み）。形式の違うトークン、開かれていない鍋、削除された鍋は、すべて `404` |
+| POST | `/api/pots/:potId/members` | 本文 `{ inviteToken, nickname? }` で参加する。新しく参加したら `201`、参加済みなら `200`（どちらも `{ potId }`）。トークンの不一致と存在しない鍋は `404`、満員と開始後は `409`（本文は `{ "error": "Conflict" }` だけで、理由は返さない） |
+
+- 参加の API を `/api/pots/:potId/members` に置くのは、ゲストの Cookie の Path（`/api/pots/<potId>`）に合わせ、開き直したゲストの Cookie が届くようにするためです。招待の取得（`/api/invites/...`）には Cookie が届かないので、画面は招待を取得して `potId` を得たあと、`GET /api/pots/:potId`（`404` は未参加）で参加済みかを確かめます
+- 参加の判定と追加は、DO の `Pot.join()` が1回の同期処理（`transactionSync`）で行います。参加済み、開始後、満員を順に見て、席順は最大の席順 + 1 です。同時に参加しても、人数を超えません。参加済みを先に見るので、満員や開始後でも、参加済みの人は `200` で部屋へ戻れます
+- 招待トークンの照合は `crypto.subtle.timingSafeEqual` です（`Pot.join()` と `Pot.getInvite()`）。鍋の ID（`potId`）だけを知っていても、参加も、奉行名と人数の取得もできません。参加済みの人は、トークンが違っても `200` です（本人が知っている `potId` しか返さず、部屋へ戻すため）
+- ゲストの参加は、鍋を開いたときと同じ Cookie `guest-<potId>` を返し、DO にはダイジェストだけを保存します。ログイン中は、本文のニックネームを無視して表示名で参加します。同じ鍋の中で、ニックネームが重複しても参加できます（AI にも名前は送りません）
+- 参加の回数制限は、`JOIN_POT_LIMITER`（Workers Rate Limiting、名前空間 `1003`、IP ごとに60秒に10回）です。本文を読む前に数え、不正な本文も数えます。招待の取得は `READ_POT_LIMITER` です。本番の準備（#20）で、同じ Wi-Fi の4人が続けて参加できる値かを見直します
+- 招待トークンは、16バイトの乱数（22文字）に、HMAC-SHA256 の先頭8バイト（11文字）を付けた33文字です（`src/worker/pot/tokens.ts`）。`GET /api/invites/:inviteToken` は、署名を Worker で確かめてから DO を呼びます。署名がないと、DO は名前を渡すだけで作られ、アラームも張られないので、でたらめなトークンで空の DO を増やせるためです。署名のシークレットは `BETTER_AUTH_SECRET` を流用し（値を増やさないため）、固定の接頭辞 `invite-token:` で別の用途と分けます。`BETTER_AUTH_SECRET` を変えると、開いている鍋の招待URLは無効になります（鍋は30分で削除されるので、受け入れています）。署名つきの招待トークンは `POST /api/pots` でしか発行されないので、未オープンの DO は作られません
+- 招待の応答に含めるのは、奉行名と人数だけです。ほかの参加者の名前、ダイジェスト、招待トークンは含めません。奉行以外の参加者に返す鍋のビューにも、招待トークンとほかの参加者の名前を含めません（Worker のテストで確かめています）
+- S-03 は、参加の入力欄を、参加済みでないと分かってから出します。参加済み（奉行本人も含む）には「部屋に戻る」を出し、勝手に参加はしません（リンクの先読みで参加させないため）。参加できたら、`replace` で `/pots/$potId` へ移ります。二重送信は、`OpenPotScreen` と同じく自前の `submitted` の state で止めます
+- S-03 のログインボタンは、戻り先を `/join/<招待トークン>` にします。ログイン後は S-03 に戻り、ログイン中として表示名で参加します。新規ユーザーは、設定画面を経由して、「ログインする前の画面に戻る」から戻ります
+- 参加の判定の問い合わせ（`["invites", <トークン>, "membership"]`）は、`gcTime: 0` です。参加した直後の「未参加」の結果が残り、あとで招待URLを開き直したときに、参加の入力欄が一瞬出るためです
+- 参加者の照合（`Pot.findMember`）は、ログイン中ならユーザー ID の参加者を先に探し、なければゲストの Cookie の参加者を使います。両方が別々の参加者に一致しても、結果が決まらないことはありません。ただし、共用の端末に別のゲストの Cookie（24時間）が残っていると、ログイン中の人がその参加者として扱われることがあります。ゲストの参加者とユーザーを結ぶ処理（F-13）や、手札などの秘匿情報を参加者ビューに入れる（#9）前に、扱いを決めます
+- 招待URLを知る人は、定員まで参加できます（奉行が参加者を外す手段も、招待トークンを作り直す手段もありません）。URL が漏れたら、鍋を開き直します。Cookie を失ったゲストが再参加すると、旧い参加者が席を占めたまま残り、鍋が30分で削除されるまで定員に数えられます
+- 新規ユーザーのログインでは、招待トークンが `/settings?welcome=true&returnTo=…` の URL とブラウザの履歴にも残ります（D1 の `verification` に加えて）。`Referrer-Policy: same-origin` なので外部には出ませんが、共用の端末では履歴から見えます
+- 非目標: 参加者の一覧とリアルタイムの配信（#9）、退出・追い出し・席替え、招待トークンの作り直し、ゲストが Cookie を失ったときの復帰、手札の持ち込み
 
 ### 手札置き場（札）
 

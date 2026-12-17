@@ -13,7 +13,7 @@ test.describe("未ログインで鍋を開く", () => {
     await expect(page).toHaveURL(new RegExp(`^${baseURL}/pots/[0-9a-f]{64}$`));
     await expect(page.getByRole("heading", { level: 1, name: "待合" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "招待URL" })).toHaveValue(
-      new RegExp(`^${baseURL}/join/[\\w-]{22}$`),
+      new RegExp(`^${baseURL}/join/[\\w-]{33}$`),
     );
   });
 
@@ -26,7 +26,7 @@ test.describe("未ログインで鍋を開く", () => {
     await page.reload();
 
     await expect(page.getByRole("textbox", { name: "招待URL" })).toHaveValue(
-      new RegExp(`^${baseURL}/join/[\\w-]{22}$`),
+      new RegExp(`^${baseURL}/join/[\\w-]{33}$`),
     );
   });
 
@@ -40,7 +40,7 @@ test.describe("未ログインで鍋を開く", () => {
 
     await otherPage.goto(page.url());
 
-    await expect(otherPage.getByRole("alert")).toContainText("招待URLを表示できません");
+    await expect(otherPage.getByRole("alert")).toContainText("この鍋を表示できません");
     await other.close();
   });
 

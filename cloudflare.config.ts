@@ -24,6 +24,12 @@ export default defineConfig({
         namespace: "1002",
         simple: { limit: 60, period: 60 },
       }),
+      // 参加を読み出しと分けるのは、招待URLを開く回数が、参加の枠を使い切らないようにするため。
+      // 同じ Wi-Fi の4人が、続けて参加できる値にする
+      JOIN_POT_LIMITER: bindings.rateLimit({
+        namespace: "1003",
+        simple: { limit: 10, period: 60 },
+      }),
       BETTER_AUTH_SECRET: bindings.secret(),
       BETTER_AUTH_URL: bindings.secret(),
       GITHUB_CLIENT_ID: bindings.secret(),

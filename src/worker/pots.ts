@@ -1,39 +1,32 @@
-import { env, exports } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
-import { createMiddleware } from "hono/factory";
 import * as z from "zod";
-import { drawnCardPolicies, parsePotSettings } from "../shared/pot-settings.ts";
+import { drawnCardPolicies, inviteTokenPattern, parsePotSettings } from "../shared/pot-settings.ts";
 import { parseUserName } from "../shared/user-name.ts";
 import { auth } from "./auth/auth.ts";
+import { limitRate } from "./limit-rate.ts";
 import { createGuestToken, createInviteToken, digestGuestToken } from "./pot/tokens.ts";
-import type { PotHost } from "./pot.ts";
-import { rateLimitKey } from "./rate-limit-key.ts";
+import type { PotParticipant } from "./pot.ts";
 
-// 設定の4項目とニックネーム（最大40単位）は、JSON のエスケープを含めても1KB に収まる。余裕を見て2KB
+// 設定の4項目とニックネーム（最大40単位）、参加の招待トークン（33文字）は、JSON のエスケープを含めても1KB に収まる。余裕を見て2KB
 const limitBody = bodyLimit({
   maxSize: 2 * 1024,
   onError: (c) => c.json({ error: "Content Too Large" }, 413),
 });
 
-// Workers Rate Limiting は、Cloudflare のロケーションごとの近似値で、厳密な上限ではない
-function limitRate(limiter: "OPEN_POT_LIMITER" | "READ_POT_LIMITER") {
-  return createMiddleware(async (c, next) => {
-    const { success } = await env[limiter].limit({
-      key: rateLimitKey(c.req.header("cf-connecting-ip")),
-    });
-    if (!success) {
-      return c.json({ error: "Too Many Requests" }, 429);
-    }
-    await next();
-  });
-}
-
 // 本文を読む前に数えるのは、不正な本文でも、鍋を開こうとした回数に入れるため
 const limitOpenRate = limitRate("OPEN_POT_LIMITER");
 
 const limitReadRate = limitRate("READ_POT_LIMITER");
+
+const limitJoinRate = limitRate("JOIN_POT_LIMITER");
+
+const joinBody = z.strictObject({
+  inviteToken: z.string().regex(inviteTokenPattern),
+  nickname: z.string().optional(),
+});
 
 const openBody = z.strictObject({
   capacity: z.number(),
@@ -69,6 +62,8 @@ const badRequest = (c: Context) => c.json({ error: "Bad Request" }, 400);
 
 const notFound = (c: Context) => c.json({ error: "Not Found" }, 404);
 
+const conflict = (c: Context) => c.json({ error: "Conflict" }, 409);
+
 async function getUser(headers: Headers) {
   // 延長しないのは、require-user.ts と同じ理由（延びた Cookie を返さないまま DB の期限だけが延びるため）
   const session = await auth.api.getSession({ headers, query: { disableRefresh: true } });
@@ -82,15 +77,21 @@ async function readOpenBody(c: Context) {
   return shape.success ? shape.data : undefined;
 }
 
-type ResolvedHost = { host: PotHost; guestToken?: string };
+async function readJoinBody(c: Context) {
+  const body = await c.req.json().catch(() => undefined);
+  const shape = joinBody.safeParse(body);
+  return shape.success ? shape.data : undefined;
+}
+
+type ResolvedParticipant = { participant: PotParticipant; guestToken?: string };
 
 // ログイン中にニックネームが来ても、表示名を使う。ログイン状態は、画面の表示より後に変わりうるため
-async function resolveHost(
+async function resolveParticipant(
   user: { id: string; name: string } | undefined,
   nickname: string | undefined,
-): Promise<ResolvedHost | undefined> {
+): Promise<ResolvedParticipant | undefined> {
   if (user) {
-    return { host: { kind: "user", userId: user.id, nickname: user.name } };
+    return { participant: { kind: "user", userId: user.id, nickname: user.name } };
   }
   const parsed = parseUserName(nickname ?? "");
   if (!("name" in parsed)) {
@@ -98,13 +99,23 @@ async function resolveHost(
   }
   const guestToken = createGuestToken();
   return {
-    host: {
+    participant: {
       kind: "guest",
       guestTokenDigest: await digestGuestToken(guestToken),
       nickname: parsed.name,
     },
     guestToken,
   };
+}
+
+function setGuestCookie(c: Context, potId: string, guestToken: string) {
+  setCookie(c, guestCookieName(potId), guestToken, {
+    path: guestCookiePath(potId),
+    httpOnly: true,
+    secure: new URL(c.req.url).protocol === "https:",
+    sameSite: "Strict",
+    maxAge: guestCookieMaxAgeSeconds,
+  });
 }
 
 export const pots = new Hono()
@@ -114,16 +125,16 @@ export const pots = new Hono()
     if (!body || !parsedSettings || "errors" in parsedSettings) {
       return badRequest(c);
     }
-    const resolved = await resolveHost(await getUser(c.req.raw.headers), body.nickname);
+    const resolved = await resolveParticipant(await getUser(c.req.raw.headers), body.nickname);
     if (!resolved) {
       return badRequest(c);
     }
-    const inviteToken = createInviteToken();
+    const inviteToken = await createInviteToken();
     const stub = exports.Pot.getByName(inviteToken);
     const opened = await stub.open({
       inviteToken,
       settings: parsedSettings.settings,
-      host: resolved.host,
+      host: resolved.participant,
     });
     if (opened === "alreadyOpened") {
       // 128 ビットの乱数が衝突することは、実際には起きない。起きたら、他人の鍋に入らないよう、開かずに失敗にする
@@ -131,13 +142,7 @@ export const pots = new Hono()
     }
     const potId = stub.id.toString();
     if (resolved.guestToken) {
-      setCookie(c, guestCookieName(potId), resolved.guestToken, {
-        path: guestCookiePath(potId),
-        httpOnly: true,
-        secure: new URL(c.req.url).protocol === "https:",
-        sameSite: "Strict",
-        maxAge: guestCookieMaxAgeSeconds,
-      });
+      setGuestCookie(c, potId, resolved.guestToken);
     }
     return c.json({ potId }, 201);
   })
@@ -148,10 +153,48 @@ export const pots = new Hono()
       return notFound(c);
     }
     const user = await getUser(c.req.raw.headers);
-    // 奉行以外にも、存在しない鍋にも同じ 404 を返すのは、鍋の存在を知らせないため
-    const view = await pot.getHostView({
+    // 参加していない人にも、存在しない鍋にも同じ 404 を返すのは、鍋の存在を知らせないため
+    const view = await pot.getView({
       userId: user?.id,
       guestToken: getCookie(c, guestCookieName(potId)),
     });
     return view ? c.json(view) : notFound(c);
+  })
+  .post("/:potId/members", limitJoinRate, limitBody, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const body = await readJoinBody(c);
+    if (!body) {
+      return badRequest(c);
+    }
+    const user = await getUser(c.req.raw.headers);
+    // 参加済みを先に見るのは、ゲストが同じ端末で開き直したときに、ニックネームがなくても、新しい参加者を作らず部屋へ戻すため
+    const existing = await pot.getView({
+      userId: user?.id,
+      guestToken: getCookie(c, guestCookieName(potId)),
+    });
+    if (existing) {
+      return c.json({ potId });
+    }
+    const resolved = await resolveParticipant(user, body.nickname);
+    if (!resolved) {
+      return badRequest(c);
+    }
+    const result = await pot.join({
+      inviteToken: body.inviteToken,
+      participant: resolved.participant,
+    });
+    if (result === "notFound") {
+      return notFound(c);
+    }
+    if (result === "full" || result === "started") {
+      return conflict(c);
+    }
+    if (result === "joined" && resolved.guestToken) {
+      setGuestCookie(c, potId, resolved.guestToken);
+    }
+    return c.json({ potId }, result === "joined" ? 201 : 200);
   });

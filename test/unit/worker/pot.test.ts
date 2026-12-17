@@ -2,6 +2,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import migrations from "@/worker/pot/migrations/migrations.js";
+import { digestGuestToken } from "@/worker/pot/tokens.ts";
 
 describe("Pot", () => {
   it("RPC で呼び出せる", async () => {
@@ -59,8 +60,9 @@ describe("Pot を開く", () => {
       host: { kind: "user", userId: "user-2", nickname: "Hanako" },
     });
 
-    expect(await stub.getHostView({ userId: "user-1" })).toEqual({
+    expect(await stub.getView({ userId: "user-1" })).toEqual({
       ...settings,
+      role: "host",
       inviteToken: "open-keep-settings",
     });
   });
@@ -83,7 +85,7 @@ describe("Pot を開く", () => {
     await runDurableObjectAlarm(stub);
 
     expect(await potRows(stub)).toEqual({ count: 0 });
-    expect(await stub.getHostView({ userId: "user-1" })).toBeNull();
+    expect(await stub.getView({ userId: "user-1" })).toBeNull();
   });
 
   it("削除したあとも、同じ名前の鍋を開き直せる", async () => {
@@ -160,5 +162,51 @@ describe("Pot のテーブルの制約", () => {
         ),
       ),
     ).rejects.toThrow(/pot_single_row|CHECK/);
+  });
+});
+
+describe("Pot の参加者の照合", () => {
+  const settings = { capacity: 4, rounds: 3, handSize: 3, drawnCards: "keep" } as const;
+
+  it("ユーザー ID とゲストトークンの両方が別々の参加者に一致するときは、ユーザー ID の参加者を返す", async () => {
+    const stub = exports.Pot.getByName("lookup-user-first");
+    await stub.open({
+      inviteToken: "lookup-user-first",
+      settings,
+      host: { kind: "user", userId: "user-1", nickname: "Taro" },
+    });
+    await stub.join({
+      inviteToken: "lookup-user-first",
+      participant: {
+        kind: "guest",
+        guestTokenDigest: await digestGuestToken("guest-a"),
+        nickname: "ゲストA",
+      },
+    });
+
+    const view = await stub.getView({ userId: "user-1", guestToken: "guest-a" });
+
+    expect(view).toEqual(expect.objectContaining({ role: "host" }));
+  });
+
+  it("ユーザー ID が参加者になければ、ゲストトークンの参加者を返す", async () => {
+    const stub = exports.Pot.getByName("lookup-guest-fallback");
+    await stub.open({
+      inviteToken: "lookup-guest-fallback",
+      settings,
+      host: { kind: "user", userId: "user-1", nickname: "Taro" },
+    });
+    await stub.join({
+      inviteToken: "lookup-guest-fallback",
+      participant: {
+        kind: "guest",
+        guestTokenDigest: await digestGuestToken("guest-a"),
+        nickname: "ゲストA",
+      },
+    });
+
+    const view = await stub.getView({ userId: "user-2", guestToken: "guest-a" });
+
+    expect(view).toEqual(expect.objectContaining({ role: "member", nickname: "ゲストA" }));
   });
 });

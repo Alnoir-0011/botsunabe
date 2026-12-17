@@ -36,6 +36,7 @@ beforeEach(() => {
       rounds: 3,
       handSize: 3,
       drawnCards: "keep",
+      role: "host",
       inviteToken: "invite-token",
     });
   });

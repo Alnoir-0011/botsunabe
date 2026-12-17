@@ -1,18 +1,26 @@
 import { DurableObject } from "cloudflare:workers";
-import { and, eq, or } from "drizzle-orm";
+import { count, eq, max } from "drizzle-orm";
 import { type DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
-import { type HostView, type PotSettings, waitingTimeoutMinutes } from "../shared/pot-settings.ts";
+import {
+  type InviteStatus,
+  type InviteView,
+  type PotSettings,
+  type PotView,
+  waitingTimeoutMinutes,
+} from "../shared/pot-settings.ts";
 import migrations from "./pot/migrations/migrations.js";
 import * as schema from "./pot/schema.ts";
-import { digestGuestToken } from "./pot/tokens.ts";
+import { digestGuestToken, sameToken } from "./pot/tokens.ts";
 
 // 開始されない鍋を放置しないための期限。参加や操作では延ばさない
 export const waitingTimeoutMs = waitingTimeoutMinutes * 60 * 1000;
 
-export type PotHost =
+export type PotParticipant =
   | { kind: "user"; userId: string; nickname: string }
   | { kind: "guest"; guestTokenDigest: string; nickname: string };
+
+export type JoinResult = "joined" | "alreadyMember" | "full" | "started" | "notFound";
 
 export type PotCredential = { userId?: string; guestToken?: string };
 
@@ -33,7 +41,7 @@ export class Pot extends DurableObject<Env> {
   async open(input: {
     inviteToken: string;
     settings: PotSettings;
-    host: PotHost;
+    host: PotParticipant;
   }): Promise<"opened" | "alreadyOpened"> {
     const alreadyOpened = this.ctx.storage.transactionSync(() => {
       // 開き済みの鍋を断るのは、招待トークンが衝突したときに、他人の鍋を上書きしないため
@@ -66,36 +74,119 @@ export class Pot extends DurableObject<Env> {
     return "opened";
   }
 
-  async getHostView(credential: PotCredential): Promise<HostView | null> {
-    const guestTokenDigest =
-      credential.guestToken === undefined
-        ? undefined
-        : await digestGuestToken(credential.guestToken);
-    const matches = [
-      credential.userId === undefined ? undefined : eq(schema.member.userId, credential.userId),
-      guestTokenDigest === undefined
-        ? undefined
-        : eq(schema.member.guestTokenDigest, guestTokenDigest),
-    ].filter((condition) => condition !== undefined);
-    if (matches.length === 0) {
-      return null;
+  // ユーザー ID を先に見るのは、ログイン中の人が、同じ端末に残った別の人のゲストの Cookie の行に一致しないようにするため
+  private async findMember(credential: PotCredential) {
+    if (credential.userId !== undefined) {
+      const byUser = this.db
+        .select()
+        .from(schema.member)
+        .where(eq(schema.member.userId, credential.userId))
+        .get();
+      if (byUser) {
+        return byUser;
+      }
     }
-    const host = this.db
+    if (credential.guestToken === undefined) {
+      return undefined;
+    }
+    return this.db
       .select()
       .from(schema.member)
-      .where(and(eq(schema.member.isHost, true), or(...matches)))
+      .where(eq(schema.member.guestTokenDigest, await digestGuestToken(credential.guestToken)))
       .get();
+  }
+
+  private hostName(): string {
+    return (
+      this.db
+        .select({ nickname: schema.member.nickname })
+        .from(schema.member)
+        .where(eq(schema.member.isHost, true))
+        .get()?.nickname ?? ""
+    );
+  }
+
+  private memberCount(): number {
+    return this.db.select({ value: count() }).from(schema.member).get()?.value ?? 0;
+  }
+
+  async getView(credential: PotCredential): Promise<PotView | null> {
+    const member = await this.findMember(credential);
     const pot = this.db.select().from(schema.pot).get();
-    if (!host || !pot) {
+    if (!member || !pot) {
       return null;
     }
+    if (member.isHost) {
+      return {
+        role: "host",
+        inviteToken: pot.inviteToken,
+        capacity: pot.capacity,
+        rounds: pot.rounds,
+        handSize: pot.handSize,
+        drawnCards: pot.drawnCards,
+      };
+    }
     return {
-      inviteToken: pot.inviteToken,
+      role: "member",
+      nickname: member.nickname,
+      hostName: this.hostName(),
       capacity: pot.capacity,
-      rounds: pot.rounds,
-      handSize: pot.handSize,
-      drawnCards: pot.drawnCards,
+      memberCount: this.memberCount(),
     };
+  }
+
+  // 呼び出し側が DO の名前に使っていても照合するのは、potId だけを知る人に、奉行名と人数を返さないようにするため
+  getInvite(inviteToken: string): Omit<InviteView, "potId"> | null {
+    const pot = this.db.select().from(schema.pot).get();
+    if (!pot || !sameToken(inviteToken, pot.inviteToken)) {
+      return null;
+    }
+    const memberCount = this.memberCount();
+    const status: InviteStatus =
+      pot.status !== "waiting" ? "started" : memberCount >= pot.capacity ? "full" : "open";
+    return { hostName: this.hostName(), capacity: pot.capacity, memberCount, status };
+  }
+
+  // 参加済みの確認から追加までを1回の同期処理にするのは、同時の参加で定員を超えないようにするため
+  async join(input: { inviteToken: string; participant: PotParticipant }): Promise<JoinResult> {
+    const { participant } = input;
+    const existing =
+      participant.kind === "user"
+        ? eq(schema.member.userId, participant.userId)
+        : eq(schema.member.guestTokenDigest, participant.guestTokenDigest);
+    return this.ctx.storage.transactionSync((): JoinResult => {
+      const pot = this.db.select().from(schema.pot).get();
+      if (!pot || !sameToken(input.inviteToken, pot.inviteToken)) {
+        return "notFound";
+      }
+      // 開始後と満員より先に見るのは、参加済みの人が、開始後や満員のあとに開き直しても、部屋へ戻れるようにするため
+      if (this.db.select().from(schema.member).where(existing).get()) {
+        return "alreadyMember";
+      }
+      if (pot.status !== "waiting") {
+        return "started";
+      }
+      if (this.memberCount() >= pot.capacity) {
+        return "full";
+      }
+      const lastSeat =
+        this.db
+          .select({ value: max(schema.member.seat) })
+          .from(schema.member)
+          .get()?.value ?? -1;
+      this.db
+        .insert(schema.member)
+        .values({
+          id: crypto.randomUUID(),
+          userId: participant.kind === "user" ? participant.userId : null,
+          nickname: participant.nickname,
+          seat: lastSeat + 1,
+          isHost: false,
+          guestTokenDigest: participant.kind === "guest" ? participant.guestTokenDigest : null,
+        })
+        .run();
+      return "joined";
+    });
   }
 
   async alarm(): Promise<void> {

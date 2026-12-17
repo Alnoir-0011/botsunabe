@@ -1,6 +1,6 @@
 import { renderWithPotConnection } from "@test/client/potConnection.tsx";
 import { findToast } from "@test/client/toast.ts";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Toaster } from "@/client/components/Toaster.tsx";
 import { WaitingScreen } from "@/client/screens/WaitingScreen.tsx";
@@ -15,6 +15,8 @@ const hostView: HostView = {
   rounds: 3,
   handSize: 3,
   drawnCards: "keep",
+  stage: "waiting",
+  round: null,
   inviteToken: "invite-token_1",
   members: [member({ seat: 0, nickname: "奉行太郎", isHost: true, isMe: true })],
 };
@@ -22,7 +24,10 @@ const hostView: HostView = {
 const memberView: MemberView = {
   role: "member",
   capacity: 4,
+  rounds: 3,
   handSize: 3,
+  stage: "waiting",
+  round: null,
   members: [
     member({ seat: 0, nickname: "奉行太郎", isHost: true }),
     member({ seat: 1, nickname: "ゲスト花子", isMe: true, handCount: 2 }),
@@ -30,7 +35,7 @@ const memberView: MemberView = {
 };
 
 function renderWaiting(connection: Parameters<typeof renderWithPotConnection>[1]) {
-  renderWithPotConnection(
+  return renderWithPotConnection(
     <>
       <Toaster />
       <WaitingScreen />
@@ -163,7 +168,7 @@ describe("S-04 待合（奉行にだけ見えるもの）", () => {
     expect(input).toHaveAttribute("readonly");
   });
 
-  it("奉行に、押せない状態の開始のボタンを出す", () => {
+  it("定員に満たないか、手札がそろっていないあいだは、奉行の開始のボタンを押せない", () => {
     renderWaiting({ view: hostView });
 
     expect(screen.getByRole("button", { name: "開始" })).toBeDisabled();
@@ -247,5 +252,123 @@ describe("S-04 待合（接続の状態）", () => {
     fireEvent.click(screen.getByRole("button", { name: "もう一度読み込む" }));
 
     expect(retry).toHaveBeenCalledOnce();
+  });
+});
+
+describe("S-04 待合（開始）", () => {
+  const readyView: HostView = {
+    ...hostView,
+    capacity: 2,
+    members: [
+      member({ seat: 0, nickname: "奉行太郎", isHost: true, isMe: true, handCount: 3 }),
+      member({ seat: 1, nickname: "ゲスト花子", handCount: 3 }),
+    ],
+  };
+
+  const startRequests = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/start"));
+
+  function stubFetch(startResponse: () => Response) {
+    const fetchMock = vi.fn(async (url: string | URL | Request) =>
+      String(url).endsWith("/start") ? startResponse() : Response.json({ hand: [] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("定員がそろい、全員が持ち込み枚数に達していれば、奉行が開始のボタンを押せる", () => {
+    renderWaiting({ view: readyView });
+
+    expect(screen.getByRole("button", { name: "開始" })).toBeEnabled();
+  });
+
+  it("全員の手札がそろっていても、定員に満たなければ、押せない", () => {
+    renderWaiting({ view: { ...readyView, capacity: 3 } });
+
+    expect(screen.getByRole("button", { name: "開始" })).toBeDisabled();
+  });
+
+  it("1人でも持ち込み枚数に足りなければ、押せない", () => {
+    renderWaiting({
+      view: {
+        ...readyView,
+        members: [
+          member({ seat: 0, nickname: "奉行太郎", isHost: true, isMe: true, handCount: 3 }),
+          member({ seat: 1, nickname: "ゲスト花子", handCount: 2 }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole("button", { name: "開始" })).toBeDisabled();
+  });
+
+  it("押すと、この鍋の開始を1回だけ送る。素早く2回押しても、2回目は送らない", async () => {
+    const fetchMock = stubFetch(() => new Response(null, { status: 204 }));
+    renderWaiting({ view: readyView, potId: "pot-1" });
+
+    const button = screen.getByRole("button", { name: "開始" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(startRequests(fetchMock)).toHaveLength(1));
+    expect(startRequests(fetchMock)[0]?.[0]).toBe("/api/pots/pot-1/start");
+    expect(startRequests(fetchMock)[0]?.[1]).toMatchObject({ method: "POST" });
+  });
+
+  it("手札がそろっていないなどで 409 になったら、画面内にその旨を出し、もう一度押せる", async () => {
+    stubFetch(() => Response.json({ error: "Conflict" }, { status: 409 }));
+    renderWaiting({ view: readyView });
+
+    fireEvent.click(screen.getByRole("button", { name: "開始" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("手札がそろっていないか、鍋がすでに始まっています。");
+    expect(screen.getByRole("button", { name: "開始" })).toBeEnabled();
+  });
+
+  describe("開始が成功したのに画面が切り替わらないとき", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("3秒たっても、この画面が残っていれば、接続をつなぎ直す", async () => {
+      vi.useFakeTimers();
+      stubFetch(() => new Response(null, { status: 204 }));
+      const retry = vi.fn();
+      renderWaiting({ view: readyView, retry });
+
+      fireEvent.click(screen.getByRole("button", { name: "開始" }));
+      await vi.advanceTimersByTimeAsync(2900);
+      expect(retry).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(retry).toHaveBeenCalledTimes(1);
+    });
+
+    it("3秒たつ前に、画面が切り替わって消えたら、つなぎ直さない", async () => {
+      vi.useFakeTimers();
+      stubFetch(() => new Response(null, { status: 204 }));
+      const retry = vi.fn();
+      const { unmount } = renderWaiting({ view: readyView, retry });
+
+      fireEvent.click(screen.getByRole("button", { name: "開始" }));
+      await vi.advanceTimersByTimeAsync(1000);
+      unmount();
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(retry).not.toHaveBeenCalled();
+    });
+
+    it("失敗したときは、つなぎ直さない", async () => {
+      vi.useFakeTimers();
+      stubFetch(() => Response.json({ error: "Conflict" }, { status: 409 }));
+      const retry = vi.fn();
+      renderWaiting({ view: readyView, retry });
+
+      fireEvent.click(screen.getByRole("button", { name: "開始" }));
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(retry).not.toHaveBeenCalled();
+    });
   });
 });

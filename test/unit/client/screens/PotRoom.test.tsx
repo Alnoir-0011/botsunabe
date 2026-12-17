@@ -1,7 +1,8 @@
 import { renderWithPotConnection } from "@test/client/potConnection.tsx";
 import { screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PotRoom, type PotRoomStage } from "@/client/screens/PotRoom.tsx";
+import { PotRoom, type PotRoomStage, potRoomStage } from "@/client/screens/PotRoom.tsx";
+import type { PotProgress, PotView } from "@/shared/pot-view.ts";
 
 function renderRoom(stage: PotRoomStage) {
   renderWithPotConnection(<PotRoom stage={stage} />, { status: "connecting" });
@@ -27,5 +28,28 @@ describe("PotRoom", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect(() => renderRoom("constructor" as PotRoomStage)).toThrow("知らない段階");
+  });
+});
+
+describe("potRoomStage", () => {
+  const view = (progress: PotProgress): PotView => ({
+    role: "member",
+    capacity: 2,
+    rounds: 3,
+    handSize: 3,
+    members: [],
+    ...progress,
+  });
+
+  it.each<{ name: string; potView: PotView | undefined; stage: PotRoomStage }>([
+    { name: "接続前（鍋の状態がない）", potView: undefined, stage: "waiting" },
+    { name: "待合", potView: view({ stage: "waiting", round: null }), stage: "waiting" },
+    {
+      name: "開始したあと",
+      potView: view({ stage: "draw", round: { number: 1 } }),
+      stage: "draw",
+    },
+  ])("$name のときは、$stage の段階にする", ({ potView, stage }) => {
+    expect(potRoomStage(potView)).toBe(stage);
   });
 });

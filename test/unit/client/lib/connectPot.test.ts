@@ -6,7 +6,10 @@ import type { PotView } from "@/shared/pot-view.ts";
 const view: PotView = {
   role: "member",
   capacity: 4,
+  rounds: 3,
   handSize: 3,
+  stage: "waiting",
+  round: null,
   members: [{ seat: 0, nickname: "奉行太郎", isHost: true, isMe: false, handCount: 0 }],
 };
 

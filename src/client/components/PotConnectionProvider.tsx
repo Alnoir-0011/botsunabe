@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import type { PotView } from "../../shared/pot-view.ts";
 import { authClient } from "../lib/authClient.ts";
 import { connectPot, type PotConnectionStatus } from "../lib/connectPot.ts";
@@ -31,9 +31,8 @@ export function PotConnectionProvider({ potId, children }: { potId: string; chil
     return connectPot(potId, { onView: setView, onStatus: setStatus });
   }, [potId, identity, attempt]);
 
-  const value = useMemo(
-    () => ({ potId, status, view, retry: () => setAttempt((count) => count + 1) }),
-    [potId, status, view],
-  );
+  // useCallback で安定させるのは、retry を依存に持つ useRetryWhenStuck が、状態が変わるたびに待ち時間をやり直さないため
+  const retry = useCallback(() => setAttempt((count) => count + 1), []);
+  const value = useMemo(() => ({ potId, status, view, retry }), [potId, status, view, retry]);
   return <PotConnectionContext.Provider value={value}>{children}</PotConnectionContext.Provider>;
 }

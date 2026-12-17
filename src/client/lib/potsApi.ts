@@ -117,3 +117,10 @@ export async function updateHandCard(
   const body: HandView = await response.json();
   return body.hand;
 }
+
+export async function startPot(potId: string): Promise<void> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/start`, { method: "POST" });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+}

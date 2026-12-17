@@ -15,6 +15,13 @@
       "when": 1797482722523,
       "tag": "0001_sleepy_power_man",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797529349205,
+      "tag": "0002_harsh_red_ghost",
+      "breakpoints": true
     }
   ]
 }

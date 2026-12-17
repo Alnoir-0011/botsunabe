@@ -13,7 +13,10 @@ import type { PotView } from "@/shared/pot-view.ts";
 const view: PotView = {
   role: "member",
   capacity: 4,
+  rounds: 3,
   handSize: 3,
+  stage: "waiting",
+  round: null,
   members: [{ seat: 0, nickname: "奉行太郎", isHost: true, isMe: false, handCount: 0 }],
 };
 
@@ -28,6 +31,11 @@ function Probe() {
       </button>
     </>
   );
+}
+
+function RetryCapture({ seen }: { seen: Array<() => void> }) {
+  seen.push(usePotConnection().retry);
+  return null;
 }
 
 function renderProvider(potId = "pot-1") {
@@ -48,6 +56,21 @@ afterEach(() => {
 });
 
 describe("PotConnectionProvider", () => {
+  it("接続の状態が変わっても、retry は同じ関数のまま（待ち時間を測る側が、やり直さないため）", () => {
+    const seen: Array<() => void> = [];
+    render(
+      <PotConnectionProvider potId="pot-1">
+        <RetryCapture seen={seen} />
+      </PotConnectionProvider>,
+    );
+
+    act(() => FakeWebSocket.latest.open());
+    act(() => FakeWebSocket.latest.receive({ type: "state", view }));
+
+    expect(seen.length).toBeGreaterThan(1);
+    expect(new Set(seen).size).toBe(1);
+  });
+
   it("鍋の WebSocket につないで、受け取った状態を子に渡す", () => {
     renderProvider();
 

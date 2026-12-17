@@ -6,12 +6,18 @@ type Card = { id: string; title: string; description: string; reason: string };
 
 const validCard = { title: "没鍋", description: "没ネタを煮込む", reason: "作る時間がなかった" };
 
-function request(cookie: string, path: string, init: { method?: string; body?: unknown } = {}) {
+function request(
+  cookie: string,
+  path: string,
+  init: { method?: string; body?: unknown; ip?: string } = {},
+) {
   return exports.default.fetch(`${origin}/api/cards${path}`, {
     method: init.method ?? "GET",
     headers: {
       Cookie: cookie,
       Origin: origin,
+      // IP を呼び出しごとに変えるのは、作成の回数制限（1 IP あたり 60 秒に 100 回）に、ほかのテストが巻き込まれないため
+      "cf-connecting-ip": init.ip ?? crypto.randomUUID(),
       ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),

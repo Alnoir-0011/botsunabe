@@ -1,7 +1,7 @@
 import { renderWithPotConnection } from "@test/client/potConnection.tsx";
 import { findToast } from "@test/client/toast.ts";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Toaster } from "@/client/components/Toaster.tsx";
 import { WaitingScreen } from "@/client/screens/WaitingScreen.tsx";
 import type { HostView, MemberView, PotMemberView } from "@/shared/pot-view.ts";
@@ -38,6 +38,14 @@ function renderWaiting(connection: Parameters<typeof renderWithPotConnection>[1]
     connection,
   );
 }
+
+// 手札の取得を差し替えるのは、実際の通信が失敗して、手札の読み込みの失敗が画面に出るため
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ hand: [] })),
+  );
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -130,11 +138,10 @@ describe("S-04 待合（参加者の一覧）", () => {
 });
 
 describe("S-04 待合（手札の持ち込み）", () => {
-  it("手札置き場から選ぶ・札を作るのボタンを、押せない状態で出す（動作は F-05）", () => {
+  it("手札の持ち込み（札を作る）を、自分の手札の下に出す", async () => {
     renderWaiting({ view: memberView });
 
-    expect(screen.getByRole("button", { name: "手札置き場から選ぶ" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "札を作る" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "札を作る" })).toBeEnabled();
   });
 });
 

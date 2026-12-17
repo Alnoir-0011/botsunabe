@@ -6,6 +6,8 @@ export type CardsPage = { cards: Card[]; nextCursor: string | null; total: numbe
 
 export const sessionExpiredMessage = "ログインが切れました。ログインし直してください。";
 
+export const tooManyRequestsMessage = "操作が多すぎます。しばらくしてからもう一度お試しください。";
+
 export class CardsApiError extends Error {
   readonly status: number;
 
@@ -34,8 +36,10 @@ export async function fetchCards(cursor: string | null): Promise<CardsPage> {
   return (await request(query)).json();
 }
 
-export async function createCard(input: CardInput): Promise<void> {
-  await request("", { method: "POST", body: input });
+export async function createCard(input: CardInput): Promise<Card> {
+  const response = await request("", { method: "POST", body: input });
+  const body: { card: Card } = await response.json();
+  return body.card;
 }
 
 export async function updateCard(id: string, input: CardInput): Promise<void> {

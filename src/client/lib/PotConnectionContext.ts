@@ -3,6 +3,7 @@ import type { PotView } from "../../shared/pot-view.ts";
 import type { PotConnectionStatus } from "./connectPot.ts";
 
 export type PotConnection = {
+  potId: string;
   status: PotConnectionStatus;
   // 切れている間に空にしないのは、コピーする前の招待URLが消えるため
   view: PotView | undefined;

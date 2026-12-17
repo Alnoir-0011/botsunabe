@@ -1,3 +1,5 @@
+import type { CardInput } from "../../shared/card.ts";
+import type { BringCardsInput, HandCardView, HandView } from "../../shared/pot-hand.ts";
 import type { InviteView, PotSettings } from "../../shared/pot-settings.ts";
 import type { PotView } from "../../shared/pot-view.ts";
 
@@ -66,4 +68,52 @@ export async function joinPot(potId: string, input: JoinPotInput): Promise<{ pot
     throw new PotsApiError(response.status);
   }
   return response.json();
+}
+
+export async function fetchHand(potId: string, signal?: AbortSignal): Promise<HandCardView[]> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/hand`, { signal });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+  const body: HandView = await response.json();
+  return body.hand;
+}
+
+export async function bringCards(potId: string, input: BringCardsInput): Promise<HandCardView[]> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/hand`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+  const body: HandView = await response.json();
+  return body.hand;
+}
+
+export async function removeHandCard(potId: string, handId: string): Promise<void> {
+  const response = await fetch(
+    `/api/pots/${encodeURIComponent(potId)}/hand/${encodeURIComponent(handId)}`,
+    { method: "DELETE" },
+  );
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+}
+
+export async function updateHandCard(
+  potId: string,
+  handId: string,
+  input: CardInput,
+): Promise<HandCardView[]> {
+  const response = await fetch(
+    `/api/pots/${encodeURIComponent(potId)}/hand/${encodeURIComponent(handId)}`,
+    { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
+  );
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+  const body: HandView = await response.json();
+  return body.hand;
 }

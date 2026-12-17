@@ -16,6 +16,7 @@ import {
   CardsApiError,
   createCard,
   sessionExpiredMessage,
+  tooManyRequestsMessage,
   updateCard,
 } from "../lib/cardsApi.ts";
 import { useToast } from "../lib/toast.ts";
@@ -45,6 +46,9 @@ function failureMessage(error: unknown) {
   if (error instanceof CardsApiError && error.status === 401) {
     return sessionExpiredMessage;
   }
+  if (error instanceof CardsApiError && error.status === 429) {
+    return tooManyRequestsMessage;
+  }
   if (error instanceof CardsApiError && error.status === 404) {
     return "この札は見つかりませんでした。ほかの画面で削除されたかもしれません。";
   }
@@ -56,10 +60,20 @@ const emptyCard: CardInput = { title: "", description: "", reason: "" };
 const inputClass =
   "mt-1 block w-full rounded-lg border border-ink/40 bg-card px-3 py-2 text-card-ink";
 
-function CardForm({ card, onDone }: { card?: Card; onDone: () => void }) {
+// 保存を CardDialog の中に固定しないのは、手札の持ち込みが、保存のあとに別の API を呼ぶなど、呼び出し元ごとに手順が違うため
+export type CardSaver = {
+  initial?: CardInput;
+  note?: string;
+  save: (input: CardInput) => Promise<string | null>;
+  failureMessage: (error: unknown) => string;
+};
+
+function CardForm({ card, saver, onDone }: { card?: Card; saver?: CardSaver; onDone: () => void }) {
   const [values, setValues] = useState<CardInput>(
     // card をそのまま使わないのは、id が入った本文をサーバーが 400 で断るため
-    card ? { title: card.title, description: card.description, reason: card.reason } : emptyCard,
+    card
+      ? { title: card.title, description: card.description, reason: card.reason }
+      : (saver?.initial ?? emptyCard),
   );
   const [errors, setErrors] = useState<CardErrors>({});
   const [failure, setFailure] = useState<string>();
@@ -69,17 +83,23 @@ function CardForm({ card, onDone }: { card?: Card; onDone: () => void }) {
 
   const finish = useMutation({
     mutationFn: async (input: CardInput) => {
+      if (saver) {
+        return saver.save(input);
+      }
       await (card ? updateCard(card.id, input) : createCard(input));
+      return "保存しました。";
     },
     // onDone をここに置かないのは、useMutation のオプションの onSuccess は、モーダルを閉じて別の札を開いたあとも発火し、
     // 開いたばかりのモーダルを閉じてしまうため。mutate に渡したコールバックは、アンマウント後には呼ばれない
-    onSuccess: () => {
-      toast.success("保存しました。");
+    onSuccess: (message) => {
+      if (message !== null) {
+        toast.success(message);
+      }
       // await しないのは、読み込み済みの全ページを順に取り直す間、モーダルが開いたままになるため
       void queryClient.invalidateQueries({ queryKey: ["cards"] });
     },
     onError: async (error) => {
-      setFailure(failureMessage(error));
+      setFailure(saver ? saver.failureMessage(error) : failureMessage(error));
       if (error instanceof CardsApiError && error.status === 401) {
         // 取り直すのは、この失敗ではセッションの変化が通知されず、ログインが切れたままの画面が残るため
         refetchSession();
@@ -159,7 +179,10 @@ function CardForm({ card, onDone }: { card?: Card; onDone: () => void }) {
   );
 }
 
-export type CardDialogTarget = { kind: "new" } | { kind: "edit"; card: Card };
+export type CardDialogTarget =
+  | { kind: "new" }
+  | { kind: "edit"; card: Card }
+  | ({ kind: "custom" } & CardSaver);
 
 type Props = { target: CardDialogTarget | null; onClose: () => void };
 
@@ -177,15 +200,19 @@ export function CardDialog({ target, onClose }: Props) {
         <Dialog.Backdrop className="fixed inset-0 z-20 bg-black/50" />
         <Dialog.Popup className="fixed top-1/2 left-1/2 z-30 max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-surface p-5 text-ink shadow-lg">
           <Dialog.Title className="font-display text-xl">
-            {shown?.kind === "edit" ? "札を編集" : "札を作る"}
+            {shown?.kind === "edit" || (shown?.kind === "custom" && shown.initial)
+              ? "札を編集"
+              : "札を作る"}
           </Dialog.Title>
           <Dialog.Description className="mt-2 text-sm">
             札の内容は、AI が一品にまとめるときに OpenAI に送られます。
           </Dialog.Description>
+          {shown?.kind === "custom" && shown.note && <p className="mt-2 text-sm">{shown.note}</p>}
           {shown && (
             <CardForm
               key={shown.kind === "edit" ? shown.card.id : "new"}
               card={shown.kind === "edit" ? shown.card : undefined}
+              saver={shown.kind === "custom" ? shown : undefined}
               onDone={onClose}
             />
           )}

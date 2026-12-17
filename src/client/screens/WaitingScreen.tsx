@@ -1,6 +1,7 @@
 import { waitingTimeoutMinutes } from "../../shared/pot-settings.ts";
 import type { PotMemberView, PotView } from "../../shared/pot-view.ts";
 import { FixedActionBar } from "../components/FixedActionBar.tsx";
+import { MyHand } from "../components/MyHand.tsx";
 import { Screen } from "../components/Screen.tsx";
 import { Spinner } from "../components/Spinner.tsx";
 import { firstGrapheme } from "../lib/firstGrapheme.ts";
@@ -129,32 +130,6 @@ function Table({ view }: { view: PotView }) {
         ))}
       </ul>
     </div>
-  );
-}
-
-function MyHand({ view }: { view: PotView }) {
-  const me = view.members.find((member) => member.isMe);
-  return (
-    <>
-      {me && (
-        <p className="mt-4 text-sm font-bold">
-          自分の手札 {me.handCount} / {view.handSize}枚
-        </p>
-      )}
-      {/* 押せない状態で置くのは、手札の持ち込みが F-05 のため */}
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        {["手札置き場から選ぶ", "札を作る"].map((label) => (
-          <button
-            key={label}
-            type="button"
-            disabled
-            className="h-11 rounded-xl border-2 border-ink/40 text-sm disabled:opacity-50"
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-    </>
   );
 }
 

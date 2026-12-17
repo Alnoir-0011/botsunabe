@@ -32,8 +32,8 @@ export function PotConnectionProvider({ potId, children }: { potId: string; chil
   }, [potId, identity, attempt]);
 
   const value = useMemo(
-    () => ({ status, view, retry: () => setAttempt((count) => count + 1) }),
-    [status, view],
+    () => ({ potId, status, view, retry: () => setAttempt((count) => count + 1) }),
+    [potId, status, view],
   );
   return <PotConnectionContext.Provider value={value}>{children}</PotConnectionContext.Provider>;
 }

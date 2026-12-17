@@ -283,6 +283,7 @@ describe("鍋の読み出し（奉行）", () => {
       ...validSettings,
       role: "host",
       inviteToken: expect.stringMatching(/^[\w-]{33}$/),
+      members: [{ seat: 0, nickname: "ゲスト太郎", isHost: true, isMe: true, handCount: 0 }],
     });
   });
 
@@ -646,6 +647,20 @@ describe("鍋に参加する（ログイン）", () => {
 
     expect(response.status).toBe(201);
   });
+
+  it("ログイン中の人が、別人のゲストの Cookie を持っていても、そのゲストの参加者としては扱わず、ユーザーとして新しく参加する", async () => {
+    const pot = await openPotForJoin({ capacity: 3 });
+    const guest = await joinAsGuest(pot, "ゲスト花子");
+    const { cookie: sessionCookie } = await signIn("github", { name: "Taro" });
+
+    const response = await joinPot(pot.potId, {
+      cookie: `${sessionCookie}; ${guest.cookie}`,
+      body: { inviteToken: pot.inviteToken },
+    });
+
+    expect(response.status).toBe(201);
+    expect(await members(pot.potId)).toHaveLength(3);
+  });
 });
 
 describe("参加済みの人が、もう一度参加する", () => {
@@ -775,34 +790,55 @@ describe("鍋の読み出し（参加者）", () => {
 
     const response = await getPotView(pot.potId, `${sessionCookie}; ${guest.cookie}`);
 
-    expect(await response.json()).toEqual(expect.objectContaining({ nickname: "Taro" }));
+    expect(await response.json()).toEqual(
+      expect.objectContaining({
+        members: [
+          expect.objectContaining({ nickname: "奉行太郎", isMe: false }),
+          expect.objectContaining({ nickname: "ゲスト花子", isMe: false }),
+          expect.objectContaining({ nickname: "Taro", isMe: true }),
+        ],
+      }),
+    );
   });
 
-  it("奉行以外の参加者には、自分のニックネームと、奉行名・人数だけを返す", async () => {
-    const pot = await openPotForJoin({ capacity: 3 });
+  it("ログイン中でも参加者でない人は、同じ端末の別人のゲストの Cookie があっても、404 で断る", async () => {
+    const pot = await openPotForJoin();
     const guest = await joinAsGuest(pot, "ゲスト花子");
+    const { cookie: sessionCookie } = await signIn("github", { name: "Taro" });
+
+    const response = await getPotView(pot.potId, `${sessionCookie}; ${guest.cookie}`);
+
+    expect(response.status).toBe(404);
+  });
+
+  it("奉行以外の参加者には、設定の一部と、席順の参加者の一覧だけを返す", async () => {
+    const pot = await openPotForJoin({ capacity: 3 });
+    await joinAsGuest(pot, "ゲスト花子");
+    const guest = await joinAsGuest(pot, "ゲスト次郎");
 
     const response = await getPotView(pot.potId, guest.cookie);
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       role: "member",
-      nickname: "ゲスト花子",
-      hostName: "奉行太郎",
       capacity: 3,
-      memberCount: 2,
+      handSize: 3,
+      members: [
+        { seat: 0, nickname: "奉行太郎", isHost: true, isMe: false, handCount: 0 },
+        { seat: 1, nickname: "ゲスト花子", isHost: false, isMe: false, handCount: 0 },
+        { seat: 2, nickname: "ゲスト次郎", isHost: false, isMe: true, handCount: 0 },
+      ],
     });
   });
 
-  it("参加者には、招待トークンもダイジェストも、ほかの参加者の名前も返さない", async () => {
+  it("参加者には、招待トークンも、ユーザー ID も、ダイジェストも返さない", async () => {
     const pot = await openPotForJoin();
-    await joinAsGuest(pot, "ほかの人");
     const guest = await joinAsGuest(pot, "ゲスト花子");
 
     const body = await (await getPotView(pot.potId, guest.cookie)).text();
 
     expect(body).not.toContain(pot.inviteToken);
-    expect(body).not.toContain("ほかの人");
+    expect(body).not.toContain("userId");
     expect(body).not.toContain("digest");
     expect(body).not.toContain(guest.cookie.split("=")[1] ?? "");
   });

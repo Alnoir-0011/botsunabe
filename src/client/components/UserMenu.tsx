@@ -3,15 +3,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/authClient.ts";
+import { firstGrapheme } from "../lib/firstGrapheme.ts";
 import { closeAllToasts, loggedOutMessage, useToast } from "../lib/toast.ts";
 
 const menuItemClass =
   "block cursor-default px-4 py-3 outline-none data-disabled:opacity-60 data-highlighted:bg-card-action data-highlighted:text-card";
-
-// コードポイントで切らないのは、ZWJ でつないだ絵文字や国旗、結合文字が途中で分かれるため
-function firstGrapheme(text: string): string | undefined {
-  return new Intl.Segmenter().segment(text).containing(0)?.segment;
-}
 
 export function UserMenu() {
   const { data: session } = authClient.useSession();

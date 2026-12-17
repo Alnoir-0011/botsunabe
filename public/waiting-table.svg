@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 430" width="390" height="430">
+  <title>ふたをした土鍋をこたつで囲む</title>
+  <defs>
+    <pattern id="koshi" width="30" height="30" patternUnits="userSpaceOnUse">
+      <rect width="30" height="30" fill="#A3402B" />
+      <path d="M0 15H30M15 0V30" stroke="#BC5538" stroke-width="3" />
+    </pattern>
+  </defs>
+  <rect width="390" height="430" fill="#2C221B" />
+  <path d="M0 60H390M0 160H390M0 260H390M0 360H390M130 0V60M260 60V160M130 160V260M260 260V360M130 360V430" stroke="#3A2E24" stroke-width="2" fill="none" />
+  <rect x="18" y="26" width="354" height="380" rx="30" fill="url(#koshi)" />
+  <rect x="18" y="26" width="354" height="380" rx="30" fill="none" stroke="#7E2F1F" stroke-width="3" />
+  <rect x="68" y="82" width="254" height="254" rx="10" fill="#D4A56C" stroke="#8A5A33" stroke-width="7" />
+  <path d="M90 120 Q195 110 300 124 M86 250 Q190 262 304 246 M96 300 Q200 292 296 306" fill="none" stroke="#C08F57" stroke-width="2" />
+  <ellipse cx="121" cy="209" rx="14" ry="9" fill="#3B2B22" stroke="#6B4E3D" stroke-width="3" />
+  <ellipse cx="269" cy="209" rx="14" ry="9" fill="#3B2B22" stroke="#6B4E3D" stroke-width="3" />
+  <circle cx="195" cy="209" r="66" fill="#3B2B22" stroke="#6B4E3D" stroke-width="4" />
+  <circle cx="195" cy="209" r="56" fill="#5A4234" stroke="#6B4E3D" stroke-width="3" />
+  <circle cx="195" cy="209" r="40" fill="none" stroke="#6B4E3D" stroke-width="2" />
+  <circle cx="195" cy="209" r="11" fill="#3B2B22" stroke="#7A5A47" stroke-width="3" />
+  <circle cx="104" cy="114" r="14" fill="#F0932B" />
+  <circle cx="126" cy="128" r="13" fill="#F39C33" />
+  <path d="M104 101 q5 -6 10 -2" fill="none" stroke="#4E7A35" stroke-width="3" stroke-linecap="round" />
+  <circle cx="288" cy="300" r="14" fill="#E9E2D6" stroke="#B9AA98" stroke-width="2" />
+  <circle cx="288" cy="300" r="9" fill="#7A9A55" />
+</svg>

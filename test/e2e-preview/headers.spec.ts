@@ -197,3 +197,15 @@ test("トップの鍋のイラストを、CSP に違反せず読み込める", a
   ).toBeGreaterThan(0);
   expect(await page.evaluate("window.violations")).toEqual([]);
 });
+
+test("待合で WebSocket に接続しても、CSP に違反しない", async ({ page }) => {
+  await collectCspViolations(page);
+  await page.goto("/pots/new");
+  await page.getByRole("textbox", { name: "ニックネーム" }).fill("奉行太郎");
+  await page.getByRole("button", { name: "鍋を開く" }).click();
+
+  // 参加者の一覧は、WebSocket で受け取った状態から描かれる。接続が CSP に止められると出ない
+  await expect(page.getByRole("list", { name: "参加者" })).toBeVisible();
+
+  expect(await page.evaluate("window.violations")).toEqual([]);
+});

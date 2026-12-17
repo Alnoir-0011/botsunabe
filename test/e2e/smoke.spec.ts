@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { topHeadingName } from "../support/client/topScreen.ts";
+import { test } from "./support/test.ts";
 
 test("未ログインでトップ画面を開くと、ログイン画面へ移らず、トップが表示される", async ({
   page,

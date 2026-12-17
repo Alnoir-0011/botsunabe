@@ -53,6 +53,9 @@ export async function isSignedInviteToken(token: string): Promise<boolean> {
 
 export const createGuestToken = () => randomToken(32);
 
+// 32バイトの乱数の base64url。Cookie の値は利用者が決められるので、ヘッダーに載せる前に形を見る
+export const guestTokenPattern = /^[\w-]{43}$/;
+
 export async function digestGuestToken(token: string): Promise<string> {
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),

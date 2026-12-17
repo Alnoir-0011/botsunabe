@@ -1,4 +1,5 @@
-import type { InviteView, PotSettings, PotView } from "../../shared/pot-settings.ts";
+import type { InviteView, PotSettings } from "../../shared/pot-settings.ts";
+import type { PotView } from "../../shared/pot-view.ts";
 
 export type OpenPotInput = PotSettings & { nickname?: string };
 
@@ -25,8 +26,8 @@ export async function openPot(input: OpenPotInput): Promise<{ potId: string }> {
   return response.json();
 }
 
-export async function fetchPotView(potId: string): Promise<PotView> {
-  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}`);
+export async function fetchPotView(potId: string, signal?: AbortSignal): Promise<PotView> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}`, { signal });
   if (!response.ok) {
     throw new PotsApiError(response.status);
   }

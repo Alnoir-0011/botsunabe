@@ -1,140 +1,179 @@
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { renderWithPotConnection } from "@test/client/potConnection.tsx";
 import { findToast } from "@test/client/toast.ts";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Toaster } from "@/client/components/Toaster.tsx";
 import { WaitingScreen } from "@/client/screens/WaitingScreen.tsx";
+import type { HostView, MemberView, PotMemberView } from "@/shared/pot-view.ts";
 
-let hostViewResponse: () => Promise<Response>;
-let requestedPaths: string[];
+const member = (overrides: Partial<PotMemberView> & Pick<PotMemberView, "seat" | "nickname">) =>
+  ({ isHost: false, isMe: false, handCount: 0, ...overrides }) satisfies PotMemberView;
 
-beforeEach(() => {
-  requestedPaths = [];
-  hostViewResponse = async () =>
-    Response.json({
-      capacity: 4,
-      rounds: 3,
-      handSize: 3,
-      drawnCards: "keep",
-      role: "host",
-      inviteToken: "invite-token_1",
-    });
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
-    requestedPaths.push(new URL(String(input), "http://localhost").pathname);
-    return hostViewResponse();
-  });
-});
+const hostView: HostView = {
+  role: "host",
+  capacity: 4,
+  rounds: 3,
+  handSize: 3,
+  drawnCards: "keep",
+  inviteToken: "invite-token_1",
+  members: [member({ seat: 0, nickname: "奉行太郎", isHost: true, isMe: true })],
+};
+
+const memberView: MemberView = {
+  role: "member",
+  capacity: 4,
+  handSize: 3,
+  members: [
+    member({ seat: 0, nickname: "奉行太郎", isHost: true }),
+    member({ seat: 1, nickname: "ゲスト花子", isMe: true, handCount: 2 }),
+  ],
+};
+
+function renderWaiting(connection: Parameters<typeof renderWithPotConnection>[1]) {
+  renderWithPotConnection(
+    <>
+      <Toaster />
+      <WaitingScreen />
+    </>,
+    connection,
+  );
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderWaiting() {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Toaster />
-      <WaitingScreen potId="pot-1" />
-    </QueryClientProvider>,
-  );
-}
+describe("S-04 待合（参加者の一覧）", () => {
+  it("参加者を、名前と手札の枚数つきで出す。自分は「あなた」と呼ぶ", () => {
+    renderWaiting({ view: memberView });
 
-function Refetch() {
-  const client = useQueryClient();
-  return (
-    <button type="button" onClick={() => client.refetchQueries({ queryKey: ["pots"] })}>
-      取り直す
-    </button>
-  );
-}
+    const items = within(screen.getByRole("list", { name: "参加者" })).getAllByRole("listitem");
 
-describe("S-04 待合（参加者）", () => {
-  const memberView = {
-    role: "member",
-    nickname: "ゲスト花子",
-    hostName: "奉行太郎",
-    capacity: 4,
-    memberCount: 2,
-  };
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("奉行太郎（奉行）0 / 3枚");
+    expect(items[1]).toHaveTextContent("あなた2 / 3枚");
+  });
 
-  it("奉行以外の参加者には、招待URLを出さず、参加したことと人数を伝える", async () => {
-    hostViewResponse = async () => Response.json(memberView);
-    renderWaiting();
+  it("自分が奉行のときは、「あなた（奉行）」と出す", () => {
+    renderWaiting({ view: hostView });
 
     expect(
-      await screen.findByText("奉行太郎の鍋に、「ゲスト花子」として参加しました。"),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/2\/4人が参加しています/)).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "招待URL" })).not.toBeInTheDocument();
+      within(screen.getByRole("list", { name: "参加者" })).getByRole("listitem"),
+    ).toHaveTextContent("あなた（奉行）0 / 3枚");
+  });
+
+  it("参加者の頭文字を、席の丸い印に出す", () => {
+    renderWaiting({ view: memberView });
+
+    const items = within(screen.getByRole("list", { name: "参加者" })).getAllByRole("listitem");
+
+    expect(items[0]).toHaveTextContent(/^奉/);
+    expect(items[1]).toHaveTextContent(/^ゲ/);
+  });
+
+  it("自分を下に、ほかの人を上に並べる", () => {
+    renderWaiting({ view: memberView });
+
+    const positions = within(screen.getByRole("list", { name: "参加者" }))
+      .getAllByRole("listitem")
+      .map((item) => item.getAttribute("data-position"));
+
+    expect(positions).toEqual(["top", "bottom"]);
+  });
+
+  it("参加している人数と定員を出す", () => {
+    renderWaiting({ view: memberView });
+
+    expect(screen.getByText("2 / 4人")).toBeInTheDocument();
+  });
+
+  it("自分の手札の枚数を出す", () => {
+    renderWaiting({ view: memberView });
+
+    expect(screen.getByText("自分の手札 2 / 3枚")).toBeInTheDocument();
+  });
+
+  it("人数の表示は、変わったときにスクリーンリーダーへ伝わるようにする", () => {
+    renderWaiting({ view: memberView });
+
+    expect(screen.getByText("2 / 4人")).toHaveAttribute("aria-live", "polite");
+  });
+
+  it("定員がそろい、全員の手札がそろったら、そろったことを伝える", () => {
+    renderWaiting({
+      view: {
+        ...memberView,
+        capacity: 2,
+        members: memberView.members.map((each) => ({ ...each, handCount: 3 })),
+      },
+    });
+
+    expect(screen.getByText("2 / 2人、手札がそろいました")).toBeInTheDocument();
+  });
+
+  it("手札がそろっていない人がいる間は、そろったと伝えない", () => {
+    renderWaiting({ view: { ...memberView, capacity: 2 } });
+
+    expect(screen.queryByText(/手札がそろいました/)).not.toBeInTheDocument();
+  });
+
+  it("人数が定員に届かないときは、手札がそろっていても、そろったと伝えない", () => {
+    renderWaiting({
+      view: {
+        ...memberView,
+        members: memberView.members.map((each) => ({ ...each, handCount: 3 })),
+      },
+    });
+
+    expect(screen.queryByText(/手札がそろいました/)).not.toBeInTheDocument();
   });
 });
 
-describe("S-04 待合（招待URL）", () => {
-  it("奉行に、招待URLを表示する", async () => {
-    renderWaiting();
+describe("S-04 待合（手札の持ち込み）", () => {
+  it("手札置き場から選ぶ・札を作るのボタンを、押せない状態で出す（動作は F-05）", () => {
+    renderWaiting({ view: memberView });
 
-    const input = await screen.findByRole("textbox", { name: "招待URL" });
+    expect(screen.getByRole("button", { name: "手札置き場から選ぶ" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "札を作る" })).toBeDisabled();
+  });
+});
+
+describe("S-04 待合（奉行にだけ見えるもの）", () => {
+  it("奉行以外の参加者には、招待URLも、コピーも、開始のボタンも出さない", () => {
+    renderWaiting({ view: memberView });
+
+    expect(screen.queryByRole("textbox", { name: "招待URL" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "招待URLをコピー" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "開始" })).not.toBeInTheDocument();
+  });
+
+  it("奉行に、招待URLを表示する", () => {
+    renderWaiting({ view: hostView });
+
+    const input = screen.getByRole("textbox", { name: "招待URL" });
 
     expect(input).toHaveValue(`${window.location.origin}/join/invite-token_1`);
     expect(input).toHaveAttribute("readonly");
-    expect(requestedPaths).toEqual(["/api/pots/pot-1"]);
   });
 
-  it("開始しない鍋が30分で削除されることを、招待URLの近くに書く", async () => {
-    renderWaiting();
-    await screen.findByRole("textbox", { name: "招待URL" });
+  it("奉行に、押せない状態の開始のボタンを出す", () => {
+    renderWaiting({ view: hostView });
+
+    expect(screen.getByRole("button", { name: "開始" })).toBeDisabled();
+  });
+
+  it("開始しない鍋が30分で削除されることを、招待URLの近くに書く", () => {
+    renderWaiting({ view: hostView });
 
     expect(screen.getByText(/開始しない鍋は、30分で削除されます/)).toBeInTheDocument();
-  });
-
-  it("取り直しが一時的に失敗しても、取得済みの招待URLを消さない", async () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Refetch />
-        <WaitingScreen potId="pot-1" />
-      </QueryClientProvider>,
-    );
-    await screen.findByRole("textbox", { name: "招待URL" });
-    hostViewResponse = async () => Response.json({ error: "x" }, { status: 500 });
-    const before = requestedPaths.length;
-
-    fireEvent.click(screen.getByRole("button", { name: "取り直す" }));
-    await waitFor(() => expect(requestedPaths.length).toBe(before + 1));
-
-    expect(screen.getByRole("textbox", { name: "招待URL" })).toHaveValue(
-      `${window.location.origin}/join/invite-token_1`,
-    );
-  });
-
-  it("取得済みでも、取り直しで 404 になれば、表示できない理由に切り替える", async () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Refetch />
-        <WaitingScreen potId="pot-1" />
-      </QueryClientProvider>,
-    );
-    await screen.findByRole("textbox", { name: "招待URL" });
-    hostViewResponse = async () => Response.json({ error: "Not Found" }, { status: 404 });
-
-    fireEvent.click(screen.getByRole("button", { name: "取り直す" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("この鍋を表示できません。");
-    expect(screen.queryByRole("textbox", { name: "招待URL" })).not.toBeInTheDocument();
-  });
-
-  it("読み込み中は、読み込み中であることを伝える", () => {
-    hostViewResponse = () => new Promise(() => {});
-    renderWaiting();
-
-    expect(screen.getByRole("status")).toHaveTextContent("読み込み中");
   });
 
   it("コピーを押すと、招待URLをクリップボードに写し、トーストで伝える", async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    renderWaiting();
-    await screen.findByRole("textbox", { name: "招待URL" });
+    renderWaiting({ view: hostView });
 
-    fireEvent.click(screen.getByRole("button", { name: "コピー" }));
+    fireEvent.click(screen.getByRole("button", { name: "招待URLをコピー" }));
 
     expect(await findToast("招待URLをコピーしました。")).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/join/invite-token_1`);
@@ -148,46 +187,58 @@ describe("S-04 待合（招待URL）", () => {
         },
       },
     });
-    renderWaiting();
-    await screen.findByRole("textbox", { name: "招待URL" });
+    renderWaiting({ view: hostView });
 
-    fireEvent.click(screen.getByRole("button", { name: "コピー" }));
+    fireEvent.click(screen.getByRole("button", { name: "招待URLをコピー" }));
 
     expect(
       await findToast("コピーできませんでした。URLを選んでコピーしてください。"),
     ).toBeInTheDocument();
   });
+});
 
-  it("404 なら、表示できない理由を画面内に出す", async () => {
-    hostViewResponse = async () => Response.json({ error: "Not Found" }, { status: 404 });
-    renderWaiting();
+describe("S-04 待合（接続の状態）", () => {
+  it("初めての接続の間は、読み込み中であることを伝える", () => {
+    renderWaiting({ status: "connecting" });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(screen.getByRole("status")).toHaveTextContent("読み込み中");
+  });
+
+  it("状態を受け取る前に切れたら、再接続していることを伝える", () => {
+    renderWaiting({ status: "reconnecting" });
+
+    expect(screen.getByRole("status")).toHaveTextContent("再接続しています");
+  });
+
+  it("受け取った状態は、切れている間も残し、再接続していることを添える", () => {
+    renderWaiting({ status: "reconnecting", view: hostView });
+
+    expect(screen.getByRole("status")).toHaveTextContent("接続が切れました。再接続しています");
+    expect(screen.getByRole("textbox", { name: "招待URL" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "参加者" })).toBeInTheDocument();
+  });
+
+  it("つながっている間は、接続の状態を出さない", () => {
+    renderWaiting({ status: "open", view: hostView });
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("鍋がなければ、表示できない理由を画面内に出し、受け取っていた状態は消す", () => {
+    renderWaiting({ status: "gone", view: hostView });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
       "この鍋を表示できません。開始されない鍋は、開いてから30分で削除されます。削除されたか、この端末は参加していません。",
     );
     expect(screen.queryByRole("textbox", { name: "招待URL" })).not.toBeInTheDocument();
   });
 
-  it("読み込みに失敗したら、もう一度読み込める", async () => {
-    hostViewResponse = async () => Response.json({ error: "x" }, { status: 500 });
-    renderWaiting();
-    expect(await screen.findByRole("alert")).toHaveTextContent("鍋を読み込めませんでした。");
-    hostViewResponse = async () =>
-      Response.json({
-        capacity: 4,
-        rounds: 3,
-        handSize: 3,
-        drawnCards: "keep",
-        role: "host",
-        inviteToken: "retry-token",
-      });
+  it("もう一度読み込むを押すと、接続をやり直す", () => {
+    const retry = vi.fn();
+    renderWaiting({ status: "gone", retry });
 
     fireEvent.click(screen.getByRole("button", { name: "もう一度読み込む" }));
 
-    await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "招待URL" })).toHaveValue(
-        `${window.location.origin}/join/retry-token`,
-      ),
-    );
+    expect(retry).toHaveBeenCalledOnce();
   });
 });

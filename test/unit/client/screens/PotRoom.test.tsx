@@ -1,23 +1,14 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderWithPotConnection } from "@test/client/potConnection.tsx";
+import { screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PotRoom, type PotRoomStage } from "@/client/screens/PotRoom.tsx";
 
 function renderRoom(stage: PotRoomStage) {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <PotRoom stage={stage} potId="pot-1" />
-    </QueryClientProvider>,
-  );
+  renderWithPotConnection(<PotRoom stage={stage} />, { status: "connecting" });
 }
 
-beforeEach(() => {
-  // 待合が招待URLを読みに行くため。応答を返さないのは、この画面のテストが見出しだけを確かめるため
-  vi.stubGlobal("fetch", () => new Promise(() => {}));
-});
-
 afterEach(() => {
-  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("PotRoom", () => {
@@ -36,7 +27,5 @@ describe("PotRoom", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect(() => renderRoom("constructor" as PotRoomStage)).toThrow("知らない段階");
-
-    vi.restoreAllMocks();
   });
 });

@@ -64,6 +64,7 @@ describe("Pot を開く", () => {
       ...settings,
       role: "host",
       inviteToken: "open-keep-settings",
+      members: [{ seat: 0, nickname: "Taro", isHost: true, isMe: true, handCount: 0 }],
     });
   });
 
@@ -189,15 +190,15 @@ describe("Pot の参加者の照合", () => {
     expect(view).toEqual(expect.objectContaining({ role: "host" }));
   });
 
-  it("ユーザー ID が参加者になければ、ゲストトークンの参加者を返す", async () => {
-    const stub = exports.Pot.getByName("lookup-guest-fallback");
+  it("ユーザー ID が参加者になければ、ゲストトークンが参加者に一致しても、見つけない", async () => {
+    const stub = exports.Pot.getByName("lookup-no-guest-fallback");
     await stub.open({
-      inviteToken: "lookup-guest-fallback",
+      inviteToken: "lookup-no-guest-fallback",
       settings,
       host: { kind: "user", userId: "user-1", nickname: "Taro" },
     });
     await stub.join({
-      inviteToken: "lookup-guest-fallback",
+      inviteToken: "lookup-no-guest-fallback",
       participant: {
         kind: "guest",
         guestTokenDigest: await digestGuestToken("guest-a"),
@@ -207,6 +208,35 @@ describe("Pot の参加者の照合", () => {
 
     const view = await stub.getView({ userId: "user-2", guestToken: "guest-a" });
 
-    expect(view).toEqual(expect.objectContaining({ role: "member", nickname: "ゲストA" }));
+    expect(view).toBeNull();
+  });
+
+  it("ユーザー ID がなければ、ゲストトークンの参加者を返す", async () => {
+    const stub = exports.Pot.getByName("lookup-guest");
+    await stub.open({
+      inviteToken: "lookup-guest",
+      settings,
+      host: { kind: "user", userId: "user-1", nickname: "Taro" },
+    });
+    await stub.join({
+      inviteToken: "lookup-guest",
+      participant: {
+        kind: "guest",
+        guestTokenDigest: await digestGuestToken("guest-a"),
+        nickname: "ゲストA",
+      },
+    });
+
+    const view = await stub.getView({ guestToken: "guest-a" });
+
+    expect(view).toEqual(
+      expect.objectContaining({
+        role: "member",
+        members: [
+          expect.objectContaining({ nickname: "Taro", isMe: false }),
+          expect.objectContaining({ nickname: "ゲストA", isMe: true }),
+        ],
+      }),
+    );
   });
 });

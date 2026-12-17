@@ -551,6 +551,58 @@ describe("秘匿性", () => {
     expect(last.view.members.map((member) => member.handCount)).toEqual([1, 2]);
   });
 
+  it("API で持ち込んだ手札の中身は、持ち主にも他の参加者にも WebSocket で届かず、枚数だけが届く", async () => {
+    const pot = await openPot();
+    const joined = await joinAsGuest(pot, "ゲスト花子");
+    const host = await connect(pot.potId, { cookie: pot.cookie });
+    const guest = await connect(pot.potId, { cookie: joined.cookie });
+    const texts = [await host.nextText(), await guest.nextText()];
+
+    const secretCard = { title: "秘密の題", description: "秘密の説明", reason: "秘密の理由" };
+    const response = await post(
+      `/api/pots/${pot.potId}/hand`,
+      { cards: [secretCard] },
+      joined.cookie,
+    );
+    texts.push(await host.nextText(), await guest.nextText());
+
+    expect(response.status).toBe(201);
+    for (const text of texts) {
+      expect(text).not.toContain("秘密");
+    }
+    const last = JSON.parse(texts.at(-1) ?? "{}") as PotServerMessage;
+    expect(last.view.members.map((member) => member.handCount)).toEqual([0, 1]);
+  });
+
+  it("API で手札を外すと、接続中の全員に、減った枚数だけが届く", async () => {
+    const pot = await openPot();
+    const joined = await joinAsGuest(pot, "ゲスト花子");
+    const host = await connect(pot.potId, { cookie: pot.cookie });
+    await host.next();
+    const brought = await post(
+      `/api/pots/${pot.potId}/hand`,
+      { cards: [{ title: "外す札", description: "説明", reason: "理由" }] },
+      joined.cookie,
+    );
+    const [handCard] = (await brought.json<{ hand: { id: string }[] }>()).hand;
+    expect((await host.nextView()).members.map((member) => member.handCount)).toEqual([0, 1]);
+
+    const removed = await exports.default.fetch(
+      `${origin}/api/pots/${pot.potId}/hand/${handCard?.id}`,
+      {
+        method: "DELETE",
+        headers: {
+          Origin: origin,
+          Cookie: joined.cookie,
+          "cf-connecting-ip": crypto.randomUUID(),
+        },
+      },
+    );
+
+    expect(removed.status).toBe(204);
+    expect((await host.nextView()).members.map((member) => member.handCount)).toEqual([0, 0]);
+  });
+
   it("奉行以外には、招待トークン、ユーザー ID、ダイジェストを送らない", async () => {
     const pot = await openPot();
     const { cookie } = await signIn("github", { name: "Taro" });

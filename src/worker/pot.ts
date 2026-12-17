@@ -1,7 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
-import { count, eq, max } from "drizzle-orm";
+import { and, count, eq, max, sql } from "drizzle-orm";
 import { type DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
+import type { CardInput } from "../shared/card.ts";
+import type { HandCardView } from "../shared/pot-hand.ts";
 import { type PotServerMessage, pingMessage, pongMessage } from "../shared/pot-messages.ts";
 import {
   type InviteStatus,
@@ -23,6 +25,21 @@ export type PotParticipant =
   | { kind: "guest"; guestTokenDigest: string; nickname: string };
 
 export type JoinResult = "joined" | "alreadyMember" | "full" | "started" | "notFound";
+
+export type NewHandCard = CardInput & { sourceCardId: string | null };
+
+export type AddHandResult =
+  | { result: "added"; hand: HandCardView[] }
+  | { result: "notFound" }
+  | { result: "started" }
+  | { result: "overLimit" };
+
+export type UpdateHandResult =
+  | { result: "updated"; sourceCardId: string | null; previous: CardInput; hand: HandCardView[] }
+  | { result: "notFound" }
+  | { result: "started" };
+
+export type RemoveHandResult = "removed" | "notFound" | "started";
 
 export type PotCredential = { userId?: string; guestToken?: string };
 
@@ -163,6 +180,151 @@ export class Pot extends DurableObject<Env> {
   async getView(credential: PotCredential): Promise<PotView | null> {
     const member = await this.findMember(credential);
     return member ? this.buildView(member) : null;
+  }
+
+  private handOf(memberId: string): HandCardView[] {
+    return (
+      this.db
+        .select({
+          id: schema.hand.id,
+          sourceCardId: schema.hand.sourceCardId,
+          title: schema.hand.title,
+          description: schema.hand.description,
+          reason: schema.hand.reason,
+        })
+        .from(schema.hand)
+        .where(eq(schema.hand.memberId, memberId))
+        // rowid で並べるのは、持ち込んだ順に見せるため。手札に作成日時の列は持たない
+        .orderBy(sql`rowid`)
+        .all()
+    );
+  }
+
+  async getHand(credential: PotCredential): Promise<HandCardView[] | null> {
+    const member = await this.findMember(credential);
+    return member ? this.handOf(member.id) : null;
+  }
+
+  // 枚数の確認から追加までを1回の同期処理にするのは、同時の持ち込みで持ち込み枚数を超えないようにするため。
+  // 超えるときに一部だけ追加しないのは、どの札が入ったかを呼び出し側が知る手段を増やさないため。
+  // 追加後の手札を返すのは、呼び出し側が取り直すために、参加者の照合をもう1回通さないため
+  async addHand(credential: PotCredential, cards: NewHandCard[]): Promise<AddHandResult> {
+    const member = await this.findMember(credential);
+    if (!member) {
+      return { result: "notFound" };
+    }
+    let inserted = 0;
+    const result = this.ctx.storage.transactionSync((): AddHandResult => {
+      const pot = this.db.select().from(schema.pot).get();
+      if (!pot) {
+        return { result: "notFound" };
+      }
+      if (pot.status !== "waiting") {
+        return { result: "started" };
+      }
+      const current = this.db
+        .select({ sourceCardId: schema.hand.sourceCardId })
+        .from(schema.hand)
+        .where(eq(schema.hand.memberId, member.id))
+        .all();
+      // 持ち込み済みの元の札を無視するのは、再送や二重クリックで、同じ札が二重に入ったり、エラーになったりしないため
+      const seen = new Set(current.flatMap(({ sourceCardId }) => sourceCardId ?? []));
+      const fresh = cards.filter(({ sourceCardId }) => {
+        if (sourceCardId === null) {
+          return true;
+        }
+        const isNew = !seen.has(sourceCardId);
+        seen.add(sourceCardId);
+        return isNew;
+      });
+      if (current.length + fresh.length > pot.handSize) {
+        return { result: "overLimit" };
+      }
+      for (const card of fresh) {
+        this.db
+          .insert(schema.hand)
+          .values({
+            id: crypto.randomUUID(),
+            memberId: member.id,
+            sourceCardId: card.sourceCardId,
+            title: card.title,
+            description: card.description,
+            reason: card.reason,
+          })
+          .run();
+      }
+      inserted = fresh.length;
+      return { result: "added", hand: this.handOf(member.id) };
+    });
+    // 何も入らなかったときに配信しないのは、全員の状態が変わらないため
+    if (inserted > 0) {
+      this.broadcast();
+    }
+    return result;
+  }
+
+  // 元の札の ID と更新前の中身を返すのは、手札置き場の札を、変えた項目だけ更新するのが Worker の役割で、DO は D1 を読み書きしないため。
+  // 配信しないのは、手札の枚数が変わらず、中身は WebSocket に載せないため
+  async updateHand(
+    credential: PotCredential,
+    handId: string,
+    card: CardInput,
+  ): Promise<UpdateHandResult> {
+    const member = await this.findMember(credential);
+    if (!member) {
+      return { result: "notFound" };
+    }
+    return this.ctx.storage.transactionSync((): UpdateHandResult => {
+      const pot = this.db.select().from(schema.pot).get();
+      if (!pot) {
+        return { result: "notFound" };
+      }
+      if (pot.status !== "waiting") {
+        return { result: "started" };
+      }
+      const own = and(eq(schema.hand.id, handId), eq(schema.hand.memberId, member.id));
+      const before = this.db.select().from(schema.hand).where(own).get();
+      if (!before) {
+        return { result: "notFound" };
+      }
+      this.db
+        .update(schema.hand)
+        .set({ title: card.title, description: card.description, reason: card.reason })
+        .where(own)
+        .run();
+      return {
+        result: "updated",
+        sourceCardId: before.sourceCardId,
+        previous: { title: before.title, description: before.description, reason: before.reason },
+        hand: this.handOf(member.id),
+      };
+    });
+  }
+
+  async removeHand(credential: PotCredential, handId: string): Promise<RemoveHandResult> {
+    const member = await this.findMember(credential);
+    if (!member) {
+      return "notFound";
+    }
+    const result = this.ctx.storage.transactionSync((): RemoveHandResult => {
+      const pot = this.db.select().from(schema.pot).get();
+      if (!pot) {
+        return "notFound";
+      }
+      if (pot.status !== "waiting") {
+        return "started";
+      }
+      const removed = this.db
+        .delete(schema.hand)
+        .where(and(eq(schema.hand.id, handId), eq(schema.hand.memberId, member.id)))
+        .returning({ id: schema.hand.id })
+        .all();
+      return removed.length > 0 ? "removed" : "notFound";
+    });
+    if (result === "removed") {
+      this.broadcast();
+    }
+    return result;
   }
 
   // 呼び出し側が DO の名前に使っていても照合するのは、potId だけを知る人に、奉行名と人数を返さないようにするため

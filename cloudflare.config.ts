@@ -35,6 +35,13 @@ export default defineConfig({
         namespace: "1004",
         simple: { limit: 30, period: 60 },
       }),
+      // 札の作成と手札の書き込みを、ほかの枠と分けるのは、手札を何度も入れ替える操作が、鍋を開く・参加の枠を使い切らないようにするため。
+      // 100回にするのは、同じ Wi-Fi の4人が7枚ずつ作り（ログインユーザーは、手札置き場への保存と持ち込みの2回を数える）、
+      // 編集や入れ替えを数回ずつしても足りるため（56回 + 余裕）
+      CARD_LIMITER: bindings.rateLimit({
+        namespace: "1005",
+        simple: { limit: 100, period: 60 },
+      }),
       BETTER_AUTH_SECRET: bindings.secret(),
       BETTER_AUTH_URL: bindings.secret(),
       GITHUB_CLIENT_ID: bindings.secret(),

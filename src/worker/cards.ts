@@ -2,26 +2,15 @@ import { env } from "cloudflare:workers";
 import { and, count, desc, eq, lt, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
-import * as z from "zod";
-import { type CardInput, parseCard } from "../shared/card.ts";
 import { requireUser } from "./auth/require-user.ts";
+import { limitCardBody, readCardInput } from "./card-input.ts";
 import * as schema from "./db/schema.ts";
+import { limitRate } from "./limit-rate.ts";
 
 const pageSize = 20;
 
-// 札の3項目は、JSON のエスケープ（1文字が最大12バイト）を含めても4KB に収まるため、余裕を見て8KB。
-// パースの前に断らないと、巨大な本文を全部メモリに読んでから検証で落とすことになる
-const limitBody = bodyLimit({
-  maxSize: 8 * 1024,
-  onError: (c) => c.json({ error: "Content Too Large" }, 413),
-});
-
-const cardBody = z.strictObject({
-  title: z.string(),
-  description: z.string(),
-  reason: z.string(),
-});
+// 本文を読む前に数えるのは、不正な本文でも、作ろうとした回数に入れるため
+const limitCardRate = limitRate("CARD_LIMITER");
 
 // 作成日時（ミリ秒）と ID の組にするのは、同じミリ秒に作った札があっても、並びと続きが決まるため
 const cursorPattern = /^(\d{1,15})_([0-9a-f-]{36})$/;
@@ -34,17 +23,6 @@ const toResponse = ({ id, title, description, reason }: typeof schema.card.$infe
 });
 
 const badRequest = (c: Context) => c.json({ error: "Bad Request" }, 400);
-
-async function readCardInput(c: Context): Promise<CardInput | undefined> {
-  // catch するのは、JSON として読めない本文で例外になり、400 でなく 500 になるため
-  const body = await c.req.json().catch(() => undefined);
-  const shape = cardBody.safeParse(body);
-  if (!shape.success) {
-    return undefined;
-  }
-  const parsed = parseCard(shape.data);
-  return "card" in parsed ? parsed.card : undefined;
-}
 
 const getDb = () => drizzle(env.DB, { schema });
 
@@ -88,7 +66,7 @@ export const cards = new Hono<{ Variables: { userId: string } }>()
       total: totalRow?.total ?? 0,
     });
   })
-  .post("/", limitBody, async (c) => {
+  .post("/", limitCardRate, limitCardBody, async (c) => {
     const input = await readCardInput(c);
     if (!input) {
       return badRequest(c);
@@ -100,7 +78,7 @@ export const cards = new Hono<{ Variables: { userId: string } }>()
       .returning();
     return c.json({ card: toResponse(created as typeof schema.card.$inferSelect) }, 201);
   })
-  .put("/:id", limitBody, async (c) => {
+  .put("/:id", limitCardBody, async (c) => {
     const input = await readCardInput(c);
     if (!input) {
       return badRequest(c);

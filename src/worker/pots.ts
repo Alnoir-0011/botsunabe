@@ -1,11 +1,22 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
+import { and, eq, inArray } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import * as z from "zod";
-import { drawnCardPolicies, inviteTokenPattern, parsePotSettings } from "../shared/pot-settings.ts";
+import { type CardInput, parseCard } from "../shared/card.ts";
+import { uuidPattern } from "../shared/pot-hand.ts";
+import {
+  drawnCardPolicies,
+  inviteTokenPattern,
+  parsePotSettings,
+  potLimits,
+} from "../shared/pot-settings.ts";
 import { parseUserName } from "../shared/user-name.ts";
 import { auth } from "./auth/auth.ts";
+import { cardBody, limitCardBody, readCardInput } from "./card-input.ts";
+import * as schema from "./db/schema.ts";
 import { limitRate } from "./limit-rate.ts";
 import {
   createGuestToken,
@@ -13,7 +24,13 @@ import {
   digestGuestToken,
   guestTokenPattern,
 } from "./pot/tokens.ts";
-import { type PotParticipant, potGuestTokenHeader, potUserIdHeader } from "./pot.ts";
+import {
+  type NewHandCard,
+  type PotCredential,
+  type PotParticipant,
+  potGuestTokenHeader,
+  potUserIdHeader,
+} from "./pot.ts";
 
 // 設定の4項目とニックネーム（最大40単位）、参加の招待トークン（33文字）は、JSON のエスケープを含めても1KB に収まる。余裕を見て2KB
 const limitBody = bodyLimit({
@@ -29,6 +46,23 @@ const limitReadRate = limitRate("READ_POT_LIMITER");
 const limitJoinRate = limitRate("JOIN_POT_LIMITER");
 
 const limitWebSocketRate = limitRate("WS_POT_LIMITER");
+
+// 札の3項目は、JSON のエスケープを含めても1枚で4KB に収まる（cards.ts）。持ち込み枚数の上限の7枚で、余裕を見て32KB
+const limitHandBody = bodyLimit({
+  maxSize: 32 * 1024,
+  onError: (c) => c.json({ error: "Content Too Large" }, 413),
+});
+
+// 読み出しでなく書き込みとして数えるのは、持ち込みと外すの繰り返しで、鍋の DO を叩き続けられないようにするため
+const limitCardRate = limitRate("CARD_LIMITER");
+
+const maxHandSize = potLimits.handSize.max;
+
+// 2つの形を1つの本文にするのは、API の経路を分けても、ログインの有無で受ける形が決まるため
+const bringBody = z.union([
+  z.strictObject({ cardIds: z.array(z.string().regex(uuidPattern)).min(1).max(maxHandSize) }),
+  z.strictObject({ cards: z.array(cardBody).min(1).max(maxHandSize) }),
+]);
 
 const joinBody = z.strictObject({
   inviteToken: z.string().regex(inviteTokenPattern),
@@ -88,6 +122,65 @@ async function readJoinBody(c: Context) {
   const body = await c.req.json().catch(() => undefined);
   const shape = joinBody.safeParse(body);
   return shape.success ? shape.data : undefined;
+}
+
+async function readBringBody(c: Context) {
+  const body = await c.req.json().catch(() => undefined);
+  const shape = bringBody.safeParse(body);
+  return shape.success ? shape.data : undefined;
+}
+
+// ログイン中はゲストの Cookie を渡さない。共用の端末に残った別人のゲストの Cookie で、その参加者として扱われないため。
+// 形の違う Cookie を捨てるのは、Cookie は URI デコードされて返り、不正な文字がヘッダーに入ると Headers.set が例外（500）になるため
+async function getCredential(c: Context, potId: string): Promise<PotCredential> {
+  const user = await getUser(c.req.raw.headers);
+  if (user) {
+    return { userId: user.id };
+  }
+  const cookieToken = getCookie(c, guestCookieName(potId));
+  return {
+    guestToken: cookieToken && guestTokenPattern.test(cookieToken) ? cookieToken : undefined,
+  };
+}
+
+// 他人の札と存在しない札を区別しないのは、他人の札の存在を知らせないため
+async function readStashCards(
+  userId: string,
+  cardIds: string[],
+): Promise<NewHandCard[] | undefined> {
+  const rows = await drizzle(env.DB, { schema })
+    .select()
+    .from(schema.card)
+    .where(and(eq(schema.card.ownerId, userId), inArray(schema.card.id, cardIds)));
+  if (rows.length !== cardIds.length) {
+    return undefined;
+  }
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return cardIds.flatMap((id) => {
+    const row = byId.get(id);
+    return row
+      ? [
+          {
+            sourceCardId: row.id,
+            title: row.title,
+            description: row.description,
+            reason: row.reason,
+          },
+        ]
+      : [];
+  });
+}
+
+function parseNewCards(inputs: Record<"title" | "description" | "reason", string>[]) {
+  const cards: NewHandCard[] = [];
+  for (const input of inputs) {
+    const parsed = parseCard(input);
+    if (!("card" in parsed)) {
+      return undefined;
+    }
+    cards.push({ ...parsed.card, sourceCardId: null });
+  }
+  return cards;
 }
 
 type ResolvedParticipant = { participant: PotParticipant; guestToken?: string };
@@ -159,12 +252,8 @@ export const pots = new Hono()
     if (!pot) {
       return notFound(c);
     }
-    const user = await getUser(c.req.raw.headers);
     // 参加していない人にも、存在しない鍋にも同じ 404 を返すのは、鍋の存在を知らせないため
-    const view = await pot.getView({
-      userId: user?.id,
-      guestToken: getCookie(c, guestCookieName(potId)),
-    });
+    const view = await pot.getView(await getCredential(c, potId));
     return view ? c.json(view) : notFound(c);
   })
   .get("/:potId/ws", limitWebSocketRate, async (c) => {
@@ -181,19 +270,125 @@ export const pots = new Hono()
     if (!pot) {
       return notFound(c);
     }
-    const user = await getUser(c.req.raw.headers);
-    const cookieToken = getCookie(c, guestCookieName(potId));
-    // 形の違う値を捨てるのは、Cookie は URI デコードされて返り、不正な文字がヘッダーに入ると Headers.set が例外（500）になるため
-    const guestToken = cookieToken && guestTokenPattern.test(cookieToken) ? cookieToken : undefined;
+    const { userId, guestToken } = await getCredential(c, potId);
     // pot.fetch に c.req.raw を渡さないのは、利用者が付けた x-pot-user-id を、DO が信じてしまうため
     const headers = new Headers({ Upgrade: "websocket" });
-    if (user) {
-      headers.set(potUserIdHeader, user.id);
+    if (userId !== undefined) {
+      headers.set(potUserIdHeader, userId);
     }
-    if (guestToken) {
+    if (guestToken !== undefined) {
       headers.set(potGuestTokenHeader, guestToken);
     }
     return pot.fetch(new Request(c.req.url, { headers }));
+  })
+  .get("/:potId/hand", limitReadRate, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const hand = await pot.getHand(await getCredential(c, potId));
+    return hand ? c.json({ hand }) : notFound(c);
+  })
+  .post("/:potId/hand", limitCardRate, limitHandBody, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const body = await readBringBody(c);
+    if (!body) {
+      return badRequest(c);
+    }
+    const credential = await getCredential(c, potId);
+    // ログインユーザーが cards を送れないのは、手札置き場に保存されない札が、鍋の中にだけ残らないようにするため。
+    // ゲストが cardIds を送れないのは、手札置き場がないため
+    let cards: NewHandCard[] | undefined;
+    if (credential.userId !== undefined) {
+      if (!("cardIds" in body)) {
+        return badRequest(c);
+      }
+      // 重複を断るのは、同じ札を2回選ぶ操作は画面から起きず、起きるなら呼び出し側の誤りのため
+      if (new Set(body.cardIds).size !== body.cardIds.length) {
+        return badRequest(c);
+      }
+      cards = await readStashCards(credential.userId, body.cardIds);
+      if (!cards) {
+        return notFound(c);
+      }
+    } else {
+      if (!("cards" in body)) {
+        return badRequest(c);
+      }
+      cards = parseNewCards(body.cards);
+      if (!cards) {
+        return badRequest(c);
+      }
+    }
+    const added = await pot.addHand(credential, cards);
+    if (added.result === "notFound") {
+      return notFound(c);
+    }
+    if (added.result !== "added") {
+      return conflict(c);
+    }
+    return c.json({ hand: added.hand }, 201);
+  })
+  .put("/:potId/hand/:handId", limitCardRate, limitCardBody, async (c) => {
+    const potId = c.req.param("potId");
+    const handId = c.req.param("handId");
+    const pot = findPot(potId);
+    if (!pot || !uuidPattern.test(handId)) {
+      return notFound(c);
+    }
+    const card = await readCardInput(c);
+    if (!card) {
+      return badRequest(c);
+    }
+    const credential = await getCredential(c, potId);
+    // 鍋の手札を先に更新するのは、開始後や他人の手札を DO が断れるため。手札置き場の札だけが変わる順にしない。
+    // D1 の更新が失敗しても、同じ内容でもう一度送れば、同じ結果になる
+    const updated = await pot.updateHand(credential, handId, card);
+    if (updated.result === "notFound") {
+      return notFound(c);
+    }
+    if (updated.result === "started") {
+      return conflict(c);
+    }
+    // 変えた項目だけを書くのは、持ち込んだあとに手札置き場で直した別の項目を、手札の古い値で戻さないため
+    const changed: Partial<CardInput> = {};
+    for (const field of ["title", "description", "reason"] as const) {
+      if (updated.previous[field] !== card[field]) {
+        changed[field] = card[field];
+      }
+    }
+    if (
+      credential.userId !== undefined &&
+      updated.sourceCardId !== null &&
+      Object.keys(changed).length > 0
+    ) {
+      // 手札置き場から消された札を作り直さないのは、消したのが本人の意思のため。持ち主で絞るのは、手札の元の札の ID を信じすぎないため
+      await drizzle(env.DB, { schema })
+        .update(schema.card)
+        .set(changed)
+        .where(
+          and(eq(schema.card.id, updated.sourceCardId), eq(schema.card.ownerId, credential.userId)),
+        );
+    }
+    return c.json({ hand: updated.hand });
+  })
+  .delete("/:potId/hand/:handId", limitCardRate, async (c) => {
+    const potId = c.req.param("potId");
+    const handId = c.req.param("handId");
+    const pot = findPot(potId);
+    if (!pot || !uuidPattern.test(handId)) {
+      return notFound(c);
+    }
+    const result = await pot.removeHand(await getCredential(c, potId), handId);
+    if (result === "notFound") {
+      return notFound(c);
+    }
+    return result === "started" ? conflict(c) : c.body(null, 204);
   })
   .post("/:potId/members", limitJoinRate, limitBody, async (c) => {
     const potId = c.req.param("potId");

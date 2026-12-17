@@ -243,6 +243,16 @@ describe("WebSocket の接続", () => {
     expect(response.webSocket).toBeNull();
   });
 
+  it("ログイン中でも参加者でない人は、別人のゲストの Cookie があっても、404 で断る", async () => {
+    const pot = await openPot();
+    const { cookie: sessionCookie } = await signIn("github", { name: "Taro" });
+
+    const response = await requestSocket(pot.potId, { cookie: `${sessionCookie}; ${pot.cookie}` });
+
+    expect(response.status).toBe(404);
+    expect(response.webSocket).toBeNull();
+  });
+
   it("別の鍋のゲストトークンでは、404 で断る", async () => {
     const first = await openPot();
     const second = await openPot();

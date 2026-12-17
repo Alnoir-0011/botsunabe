@@ -93,17 +93,15 @@ export class Pot extends DurableObject<Env> {
     return "opened";
   }
 
-  // ユーザー ID を先に見るのは、ログイン中の人が、同じ端末に残った別の人のゲストの Cookie の行に一致しないようにするため
+  // ログイン中にゲストの Cookie へ落とさないのは、共用の端末に残った別人のゲストの Cookie で、その参加者として扱われるため。
+  // ゲストの参加者とユーザーを結ぶ処理（F-13）は、この照合に頼らず、両方を明示的に受け取る専用の経路にする
   private async findMember(credential: PotCredential) {
     if (credential.userId !== undefined) {
-      const byUser = this.db
+      return this.db
         .select()
         .from(schema.member)
         .where(eq(schema.member.userId, credential.userId))
         .get();
-      if (byUser) {
-        return byUser;
-      }
     }
     if (credential.guestToken === undefined) {
       return undefined;

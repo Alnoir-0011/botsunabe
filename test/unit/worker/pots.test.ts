@@ -647,6 +647,20 @@ describe("鍋に参加する（ログイン）", () => {
 
     expect(response.status).toBe(201);
   });
+
+  it("ログイン中の人が、別人のゲストの Cookie を持っていても、そのゲストの参加者としては扱わず、ユーザーとして新しく参加する", async () => {
+    const pot = await openPotForJoin({ capacity: 3 });
+    const guest = await joinAsGuest(pot, "ゲスト花子");
+    const { cookie: sessionCookie } = await signIn("github", { name: "Taro" });
+
+    const response = await joinPot(pot.potId, {
+      cookie: `${sessionCookie}; ${guest.cookie}`,
+      body: { inviteToken: pot.inviteToken },
+    });
+
+    expect(response.status).toBe(201);
+    expect(await members(pot.potId)).toHaveLength(3);
+  });
 });
 
 describe("参加済みの人が、もう一度参加する", () => {
@@ -785,6 +799,16 @@ describe("鍋の読み出し（参加者）", () => {
         ],
       }),
     );
+  });
+
+  it("ログイン中でも参加者でない人は、同じ端末の別人のゲストの Cookie があっても、404 で断る", async () => {
+    const pot = await openPotForJoin();
+    const guest = await joinAsGuest(pot, "ゲスト花子");
+    const { cookie: sessionCookie } = await signIn("github", { name: "Taro" });
+
+    const response = await getPotView(pot.potId, `${sessionCookie}; ${guest.cookie}`);
+
+    expect(response.status).toBe(404);
   });
 
   it("奉行以外の参加者には、設定の一部と、席順の参加者の一覧だけを返す", async () => {

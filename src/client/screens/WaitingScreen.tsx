@@ -1,13 +1,20 @@
+import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
+import { isReadyToStart } from "../../shared/pot-ready.ts";
 import { waitingTimeoutMinutes } from "../../shared/pot-settings.ts";
 import type { PotMemberView, PotView } from "../../shared/pot-view.ts";
 import { FixedActionBar } from "../components/FixedActionBar.tsx";
 import { MyHand } from "../components/MyHand.tsx";
+import { PotConnectionGate } from "../components/PotConnectionGate.tsx";
 import { Screen } from "../components/Screen.tsx";
 import { Spinner } from "../components/Spinner.tsx";
 import { firstGrapheme } from "../lib/firstGrapheme.ts";
 import { usePotConnection } from "../lib/PotConnectionContext.ts";
+import { potActionFailureMessage } from "../lib/potActionFailureMessage.ts";
+import { startPot } from "../lib/potsApi.ts";
 import { type SeatPosition, seatMembers } from "../lib/seatLayout.ts";
 import { useToast } from "../lib/toast.ts";
+import { useRetryWhenStuck } from "../lib/useRetryWhenStuck.ts";
 
 const unavailableMessage = `この鍋を表示できません。開始されない鍋は、開いてから${waitingTimeoutMinutes}分で削除されます。削除されたか、この端末は参加していません。`;
 
@@ -133,14 +140,18 @@ function Table({ view }: { view: PotView }) {
   );
 }
 
+const isViewReady = (view: PotView) =>
+  isReadyToStart({
+    handCounts: view.members.map((member) => member.handCount),
+    capacity: view.capacity,
+    handSize: view.handSize,
+  });
+
 function Summary({ view, onCopy }: { view: PotView; onCopy: (() => void) | undefined }) {
-  const allReady =
-    view.members.length === view.capacity &&
-    view.members.every((member) => member.handCount >= view.handSize);
   return (
     <div className="mt-4 flex items-center justify-between gap-3">
       <p aria-live="polite" className="text-sm text-ink/70">
-        {view.members.length} / {view.capacity}人{allReady && "、手札がそろいました"}
+        {view.members.length} / {view.capacity}人{isViewReady(view) && "、手札がそろいました"}
       </p>
       {onCopy && (
         <button
@@ -155,60 +166,51 @@ function Summary({ view, onCopy }: { view: PotView; onCopy: (() => void) | undef
   );
 }
 
-// 押せない状態で置くのは、開始の動作が F-07 のため
-function StartButton() {
+function StartButton({ ready }: { ready: boolean }) {
+  const { potId } = usePotConnection();
+  const [failure, setFailure] = useState<string>();
+  // isPending を使わないのは、反映が次の描画まで遅れ、素早く2回押すと2回送るため
+  const [submitted, setSubmitted] = useState(false);
+  const [succeeded, setSucceeded] = useState(false);
+  useRetryWhenStuck(succeeded);
+  const starting = useMutation({
+    mutationFn: () => startPot(potId),
+    onSuccess: () => setSucceeded(true),
+    onError: (error) => {
+      setFailure(potActionFailureMessage(error));
+      setSubmitted(false);
+    },
+  });
+
+  function start() {
+    if (submitted) {
+      return;
+    }
+    setFailure(undefined);
+    setSubmitted(true);
+    // 成功しても submitted を戻さないのは、全員の画面が、サーバーからの配信で S-05 へ切り替わるため
+    starting.mutate();
+  }
+
   return (
     <>
-      <div className="h-24" aria-hidden="true" />
+      <div className="h-32" aria-hidden="true" />
       <FixedActionBar>
+        {failure !== undefined && (
+          <p role="alert" className="mb-2 text-sm">
+            {failure}
+          </p>
+        )}
         <button
           type="button"
-          disabled
-          className="block w-full rounded-2xl bg-accent py-4 text-center text-xl font-bold text-accent-ink disabled:opacity-50"
+          disabled={!ready || submitted}
+          onClick={start}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-accent py-4 text-xl font-bold text-accent-ink disabled:opacity-50"
         >
           開始
+          {submitted && <Spinner />}
         </button>
       </FixedActionBar>
-    </>
-  );
-}
-
-function PotContent() {
-  const { status, view, retry } = usePotConnection();
-
-  // 切れている間も取得済みの表示を残すのは、コピーする前の招待URLが消えるため。
-  // 鍋が消えた（gone）ときだけ残さないのは、もう参加できない鍋の招待URLを見せ続けないため
-  if (view === undefined || status === "gone") {
-    if (status === "gone") {
-      return (
-        <div className="mt-4">
-          <p role="alert">{unavailableMessage}</p>
-          <button
-            type="button"
-            className="mt-2 rounded border border-ink px-4 py-2"
-            onClick={retry}
-          >
-            もう一度読み込む
-          </button>
-        </div>
-      );
-    }
-    return (
-      <p role="status" className="mt-4 flex items-center gap-2">
-        <Spinner />
-        {status === "reconnecting" ? "再接続しています…" : "読み込み中…"}
-      </p>
-    );
-  }
-  return (
-    <>
-      {status !== "open" && (
-        <p role="status" className="mt-4 flex items-center gap-2">
-          <Spinner />
-          接続が切れました。再接続しています…
-        </p>
-      )}
-      <Room view={view} />
     </>
   );
 }
@@ -221,7 +223,7 @@ function Room({ view }: { view: PotView }) {
       {inviteUrl !== undefined && <InviteUrlField inviteUrl={inviteUrl} />}
       <Table view={view} />
       <MyHand view={view} />
-      {inviteUrl !== undefined && <StartButton />}
+      {inviteUrl !== undefined && <StartButton ready={isViewReady(view)} />}
     </>
   );
 }
@@ -229,7 +231,9 @@ function Room({ view }: { view: PotView }) {
 export function WaitingScreen() {
   return (
     <Screen title="待合">
-      <PotContent />
+      <PotConnectionGate unavailableMessage={unavailableMessage}>
+        {(view) => <Room view={view} />}
+      </PotConnectionGate>
     </Screen>
   );
 }

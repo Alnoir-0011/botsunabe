@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { seasoningIds } from "../../shared/seasoning.ts";
 
 export const pot = sqliteTable(
   "pot",
@@ -14,6 +15,9 @@ export const pot = sqliteTable(
     status: text("status", { enum: ["waiting", "playing", "finished"] })
       .notNull()
       .default("waiting"),
+    // アラームが鳴った時刻でなく、この列で削除を決める。アラームは1つしか置けず、ほかの用途（離脱判定など）で鳴っても、進行中の鍋を消さないため。
+    // default があるのは、NOT NULL の列を既存の表へ足す ALTER TABLE が、default なしでは通らないため
+    deleteAt: integer("delete_at").notNull().default(0),
   },
   (table) => [
     check("pot_single_row", sql`${table.id} = 1`),
@@ -65,5 +69,61 @@ export const hand = sqliteTable(
   (table) => [
     // 空の元の札どうしは別の札なので、重複とみなさない（SQLite の unique は null を区別する）
     uniqueIndex("hand_member_source_card_unique").on(table.memberId, table.sourceCardId),
+  ],
+);
+
+export const roundStatuses = ["drawing", "simmering", "revealed", "burnt"] as const;
+
+// 値を文字列で連結するので、' を含む値が紛れると SQL が壊れる。定数だけを渡す前提を、エスケープでなく例外で守る
+const sqlList = (values: readonly string[]) =>
+  sql.raw(
+    values
+      .map((value) => {
+        if (!/^[A-Za-z]+$/.test(value)) {
+          throw new Error(`CHECK 制約に使えない値です: ${value}`);
+        }
+        return `'${value}'`;
+      })
+      .join(", "),
+  );
+
+export const round = sqliteTable(
+  "round",
+  {
+    id: text("id").primaryKey(),
+    number: integer("number").notNull(),
+    // 投票で決まるまで空。奉行が先に選ぶ方式にしないのは、札を引いた後に全員で決めるため
+    seasoning: text("seasoning", { enum: seasoningIds }),
+    status: text("status", { enum: roundStatuses }).notNull().default("drawing"),
+  },
+  (table) => [
+    uniqueIndex("round_number_unique").on(table.number),
+    check("round_number_positive", sql`${table.number} >= 1`),
+    check("round_seasoning_values", sql`${table.seasoning} in (${sqlList(seasoningIds)})`),
+    check("round_status_values", sql`${table.status} in (${sqlList(roundStatuses)})`),
+  ],
+);
+
+export const assignment = sqliteTable(
+  "assignment",
+  {
+    id: text("id").primaryKey(),
+    roundId: text("round_id")
+      .notNull()
+      .references(() => round.id, { onDelete: "cascade" }),
+    drawerId: text("drawer_id")
+      .notNull()
+      .references(() => member.id, { onDelete: "cascade" }),
+    draweeId: text("drawee_id")
+      .notNull()
+      .references(() => member.id, { onDelete: "cascade" }),
+    // onDelete を指定しないのは、手札の行を消して、引かれた記録を失う実装を、外部キー違反で気づけるようにするため。
+    // 「消す」の鍋でも手札の行は消さず、どの手札が引かれたかをこの列から求める
+    drawnHandId: text("drawn_hand_id").references(() => hand.id),
+  },
+  (table) => [
+    uniqueIndex("assignment_round_drawer_unique").on(table.roundId, table.drawerId),
+    uniqueIndex("assignment_round_drawee_unique").on(table.roundId, table.draweeId),
+    check("assignment_not_self", sql`${table.drawerId} <> ${table.draweeId}`),
   ],
 );

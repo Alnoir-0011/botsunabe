@@ -56,6 +56,9 @@ const limitHandBody = bodyLimit({
 // 読み出しでなく書き込みとして数えるのは、持ち込みと外すの繰り返しで、鍋の DO を叩き続けられないようにするため
 const limitCardRate = limitRate("CARD_LIMITER");
 
+// 開始を札の操作と分けるのは、cloudflare.config.ts の POT_ACTION_LIMITER と同じ理由
+const limitPotActionRate = limitRate("POT_ACTION_LIMITER");
+
 const maxHandSize = potLimits.handSize.max;
 
 // 2つの形を1つの本文にするのは、API の経路を分けても、ログインの有無で受ける形が決まるため
@@ -104,6 +107,8 @@ const badRequest = (c: Context) => c.json({ error: "Bad Request" }, 400);
 const notFound = (c: Context) => c.json({ error: "Not Found" }, 404);
 
 const conflict = (c: Context) => c.json({ error: "Conflict" }, 409);
+
+const forbidden = (c: Context) => c.json({ error: "Forbidden" }, 403);
 
 async function getUser(headers: Headers) {
   // 延長しないのは、require-user.ts と同じ理由（延びた Cookie を返さないまま DB の期限だけが延びるため）
@@ -280,6 +285,27 @@ export const pots = new Hono()
       headers.set(potGuestTokenHeader, guestToken);
     }
     return pot.fetch(new Request(c.req.url, { headers }));
+  })
+  // 409 の理由（開始済みと手札不足）を分けて返さないのは、参加の 409 と同じ方針をそろえるため。
+  // 奉行以外は、手札の状況を見る前に 403 になるので、手札の状況は奉行にしか分からない
+  .post("/:potId/start", limitPotActionRate, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const result = await pot.start(await getCredential(c, potId));
+    switch (result) {
+      case "started":
+        return c.body(null, 204);
+      case "notFound":
+        return notFound(c);
+      case "forbidden":
+        return forbidden(c);
+      case "notReady":
+      case "alreadyStarted":
+        return conflict(c);
+    }
   })
   .get("/:potId/hand", limitReadRate, async (c) => {
     const potId = c.req.param("potId");

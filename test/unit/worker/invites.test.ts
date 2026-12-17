@@ -1,5 +1,6 @@
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
+import { runExpiredAlarm } from "@test/worker/expire-pot.ts";
 import { origin } from "@test/worker/sign-in.ts";
 import { describe, expect, it } from "vitest";
 import { createInviteToken } from "@/worker/pot/tokens.ts";
@@ -127,7 +128,7 @@ describe("招待の取得", () => {
 
   it("期限切れで削除された鍋は 404 を返す", async () => {
     const { inviteToken, stub } = await openPot();
-    await runDurableObjectAlarm(stub);
+    await runExpiredAlarm(stub);
 
     expect((await getInvite(inviteToken)).status).toBe(404);
   });

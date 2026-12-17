@@ -1,5 +1,6 @@
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
+import { runExpiredAlarm } from "@test/worker/expire-pot.ts";
 import { origin, signIn } from "@test/worker/sign-in.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PotServerMessage } from "@/shared/pot-messages.ts";
@@ -169,7 +170,10 @@ describe("WebSocket の接続", () => {
       view: {
         role: "member",
         capacity: 4,
+        rounds: 3,
         handSize: 3,
+        stage: "waiting",
+        round: null,
         members: [
           { seat: 0, nickname: "奉行太郎", isHost: true, isMe: false, handCount: 0 },
           { seat: 1, nickname: "ゲスト花子", isHost: false, isMe: true, handCount: 0 },
@@ -198,6 +202,8 @@ describe("WebSocket の接続", () => {
     expect(await socket.nextView()).toEqual({
       ...settings,
       role: "host",
+      stage: "waiting",
+      round: null,
       inviteToken: pot.inviteToken,
       members: [{ seat: 0, nickname: "奉行太郎", isHost: true, isMe: true, handCount: 0 }],
     });
@@ -481,14 +487,14 @@ describe("状態の配信", () => {
     const socket = await connect(pot.potId, { cookie: pot.cookie });
     await socket.next();
 
-    await runDurableObjectAlarm(stubOf(pot.potId));
+    await runExpiredAlarm(stubOf(pot.potId));
 
     expect(await socket.closeCode()).toBe(1001);
   });
 
   it("削除された鍋には、接続できない", async () => {
     const pot = await openPot();
-    await runDurableObjectAlarm(stubOf(pot.potId));
+    await runExpiredAlarm(stubOf(pot.potId));
 
     expect((await requestSocket(pot.potId, { cookie: pot.cookie })).status).toBe(404);
   });
@@ -603,6 +609,61 @@ describe("秘匿性", () => {
     expect((await host.nextView()).members.map((member) => member.handCount)).toEqual([0, 0]);
   });
 
+  it("開始のあとに、全員の接続へ届くメッセージに、割り当ての中身が含まれない", async () => {
+    const pot = await openPot();
+    const guests = [
+      await joinAsGuest(pot, "ゲスト花子"),
+      await joinAsGuest(pot, "ゲスト次郎"),
+      await joinAsGuest(pot, "ゲスト三郎"),
+    ];
+    for (const nickname of ["奉行太郎", "ゲスト花子", "ゲスト次郎", "ゲスト三郎"]) {
+      await addHands(pot.potId, nickname, ["札1", "札2", "札3"]);
+    }
+    const sockets = await Promise.all(
+      [pot.cookie, ...guests.map((guest) => guest.cookie)].map((cookie) =>
+        connect(pot.potId, { cookie }),
+      ),
+    );
+    await Promise.all(sockets.map((socket) => socket.drain()));
+
+    const started = await post(`/api/pots/${pot.potId}/start`, undefined, pot.cookie);
+
+    expect(started.status).toBe(204);
+    const rows = (await runInDurableObject(stubOf(pot.potId), (_instance, state) =>
+      state.storage.sql.exec("SELECT id, drawer_id, drawee_id FROM assignment").toArray(),
+    )) as { id: string; drawer_id: string; drawee_id: string }[];
+    expect(rows).toHaveLength(4);
+    const secrets = rows.flatMap((row) => [row.id, row.drawer_id, row.drawee_id]);
+    const lastViews: PotServerMessage["view"][] = [];
+    for (const socket of sockets) {
+      const texts = await socket.drain();
+      expect(texts.length).toBeGreaterThan(0);
+      for (const text of texts) {
+        for (const secret of secrets) {
+          expect(text).not.toContain(secret);
+        }
+        expect(text).not.toMatch(/drawer|drawee|assignment/i);
+      }
+      lastViews.push((JSON.parse(texts.at(-1) ?? "{}") as PotServerMessage).view);
+    }
+    // 奉行を含めて比べるのは、席番号や名前の形で、特定の人のビューにだけ割り当てが混ざる回帰も検出するため
+    const common = lastViews.map((view) => {
+      const {
+        role: _role,
+        inviteToken: _inviteToken,
+        drawnCards: _drawnCards,
+        ...rest
+      } = view as typeof view & { inviteToken?: string; drawnCards?: string };
+      return { ...rest, members: view.members.map(({ isMe: _isMe, ...member }) => member) };
+    });
+    for (const view of common.slice(1)) {
+      expect(view).toEqual(common[0]);
+    }
+    for (const view of lastViews) {
+      expect(view).toMatchObject({ stage: "draw", round: { number: 1 } });
+    }
+  });
+
   it("奉行以外には、招待トークン、ユーザー ID、ダイジェストを送らない", async () => {
     const pot = await openPot();
     const { cookie } = await signIn("github", { name: "Taro" });
@@ -622,7 +683,7 @@ describe("秘匿性", () => {
       expect(text).not.toContain("user_id");
       expect(text).not.toContain("digest");
       expect(text).not.toContain(guestToken);
-      expect(text).not.toContain("rounds");
+      expect(text).not.toContain("drawnCards");
     }
   });
 });

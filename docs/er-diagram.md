@@ -78,7 +78,7 @@ erDiagram
     id id
     id pot_id FK "鍋ID → 鍋"
     int number "番号"
-    string dashi "出汁"
+    string seasoning "味付け（空を許す）"
     string status "状態"
   }
   assignment["割り当て（DO）"] {

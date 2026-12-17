@@ -282,6 +282,8 @@ describe("鍋の読み出し（奉行）", () => {
     expect(await response.json()).toEqual({
       ...validSettings,
       role: "host",
+      stage: "waiting",
+      round: null,
       inviteToken: expect.stringMatching(/^[\w-]{33}$/),
       members: [{ seat: 0, nickname: "ゲスト太郎", isHost: true, isMe: true, handCount: 0 }],
     });
@@ -489,10 +491,17 @@ async function joinAsGuest(
   return { response, setCookie, cookie: setCookie.split(";")[0] ?? "" };
 }
 
+// 開始した鍋にはラウンド1がある（鍋のビューを組み立てるときに要る）ので、状態だけでなくラウンドも足す
 const setStatus = (potId: string, status: string) =>
-  runInDurableObject(exports.Pot.get(exports.Pot.idFromString(potId)), (_instance, state) =>
-    state.storage.sql.exec("UPDATE pot SET status = ?", status),
-  );
+  runInDurableObject(exports.Pot.get(exports.Pot.idFromString(potId)), (_instance, state) => {
+    state.storage.sql.exec("UPDATE pot SET status = ?", status);
+    if (status !== "waiting") {
+      state.storage.sql.exec(
+        "INSERT OR IGNORE INTO round (id, number) VALUES (?, 1)",
+        crypto.randomUUID(),
+      );
+    }
+  });
 
 describe("鍋に参加する（ゲスト）", () => {
   it("201 で、鍋の ID を返す", async () => {
@@ -822,7 +831,10 @@ describe("鍋の読み出し（参加者）", () => {
     expect(await response.json()).toEqual({
       role: "member",
       capacity: 3,
+      rounds: 3,
       handSize: 3,
+      stage: "waiting",
+      round: null,
       members: [
         { seat: 0, nickname: "奉行太郎", isHost: true, isMe: false, handCount: 0 },
         { seat: 1, nickname: "ゲスト花子", isHost: false, isMe: false, handCount: 0 },

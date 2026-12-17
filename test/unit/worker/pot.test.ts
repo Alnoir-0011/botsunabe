@@ -1,5 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
+import { runExpiredAlarm } from "@test/worker/expire-pot.ts";
 import { describe, expect, it } from "vitest";
 import migrations from "@/worker/pot/migrations/migrations.js";
 import { digestGuestToken } from "@/worker/pot/tokens.ts";
@@ -63,6 +64,8 @@ describe("Pot を開く", () => {
     expect(await stub.getView({ userId: "user-1" })).toEqual({
       ...settings,
       role: "host",
+      stage: "waiting",
+      round: null,
       inviteToken: "open-keep-settings",
       members: [{ seat: 0, nickname: "Taro", isHost: true, isMe: true, handCount: 0 }],
     });
@@ -79,11 +82,24 @@ describe("Pot を開く", () => {
     expect(alarm).toBeLessThanOrEqual(Date.now() + 30 * 60 * 1000);
   });
 
+  it("開いたときに、30分後を削除の期限として記録する", async () => {
+    const stub = exports.Pot.getByName("deadline-set");
+    const before = Date.now();
+    await stub.open({ inviteToken: "deadline-set", settings, host });
+
+    const row = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec("SELECT delete_at FROM pot").one(),
+    );
+
+    expect(row.delete_at).toBeGreaterThanOrEqual(before + 30 * 60 * 1000);
+    expect(row.delete_at).toBeLessThanOrEqual(Date.now() + 30 * 60 * 1000);
+  });
+
   it("待合のままアラームが鳴ったら、鍋を削除する", async () => {
     const stub = exports.Pot.getByName("alarm-waiting");
     await stub.open({ inviteToken: "alarm-waiting", settings, host });
 
-    await runDurableObjectAlarm(stub);
+    await runExpiredAlarm(stub);
 
     expect(await potRows(stub)).toEqual({ count: 0 });
     expect(await stub.getView({ userId: "user-1" })).toBeNull();
@@ -92,21 +108,49 @@ describe("Pot を開く", () => {
   it("削除したあとも、同じ名前の鍋を開き直せる", async () => {
     const stub = exports.Pot.getByName("alarm-then-open");
     await stub.open({ inviteToken: "alarm-then-open", settings, host });
-    await runDurableObjectAlarm(stub);
+    await runExpiredAlarm(stub);
 
     await stub.open({ inviteToken: "alarm-then-open", settings, host });
 
     expect(await potRows(stub)).toEqual({ count: 1 });
   });
 
-  it("開始済みの鍋は、アラームが鳴っても削除しない", async () => {
+  it("開始済みの鍋も、アラームが鳴ったら削除する（鍋を閉じる処理ができるまでの暫定）", async () => {
     const stub = exports.Pot.getByName("alarm-playing");
     await stub.open({ inviteToken: "alarm-playing", settings, host });
     await runInDurableObject(stub, (_instance, state) =>
       state.storage.sql.exec("UPDATE pot SET status = 'playing'"),
     );
 
+    await runExpiredAlarm(stub);
+
+    expect(await potRows(stub)).toEqual({ count: 0 });
+  });
+
+  it("期限の前にアラームが鳴っても、開始済みの鍋を削除せず、期限にアラームを張り直す", async () => {
+    const stub = exports.Pot.getByName("alarm-before-deadline");
+    await stub.open({ inviteToken: "alarm-before-deadline", settings, host });
+    const deleteAt = Date.now() + 24 * 60 * 60 * 1000;
+    await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec("UPDATE pot SET status = 'playing', delete_at = ?", deleteAt),
+    );
+
     await runDurableObjectAlarm(stub);
+
+    expect(await potRows(stub)).toEqual({ count: 1 });
+    expect(await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm())).toBe(
+      deleteAt,
+    );
+  });
+
+  it("終了した鍋は、アラームが鳴っても削除しない（鍋の記録を書き写す前に消えないようにする）", async () => {
+    const stub = exports.Pot.getByName("alarm-finished");
+    await stub.open({ inviteToken: "alarm-finished", settings, host });
+    await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec("UPDATE pot SET status = 'finished'"),
+    );
+
+    await runExpiredAlarm(stub);
 
     expect(await potRows(stub)).toEqual({ count: 1 });
   });

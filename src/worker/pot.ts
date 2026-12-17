@@ -1,24 +1,31 @@
 import { DurableObject } from "cloudflare:workers";
-import { and, count, eq, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, max, sql } from "drizzle-orm";
 import { type DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import type { CardInput } from "../shared/card.ts";
 import type { HandCardView } from "../shared/pot-hand.ts";
 import { type PotServerMessage, pingMessage, pongMessage } from "../shared/pot-messages.ts";
+import { isReadyToStart } from "../shared/pot-ready.ts";
 import {
   type InviteStatus,
   type InviteView,
   type PotSettings,
   waitingTimeoutMinutes,
 } from "../shared/pot-settings.ts";
-import type { PotView } from "../shared/pot-view.ts";
+import type { PotProgress, PotView } from "../shared/pot-view.ts";
+import { pickDerangement } from "./pot/derangement.ts";
 import { parseClientMessage } from "./pot/messages.ts";
 import migrations from "./pot/migrations/migrations.js";
+import { randomInt } from "./pot/random.ts";
 import * as schema from "./pot/schema.ts";
 import { digestGuestToken, sameToken } from "./pot/tokens.ts";
 
 // 開始されない鍋を放置しないための期限。参加や操作では延ばさない
 export const waitingTimeoutMs = waitingTimeoutMinutes * 60 * 1000;
+
+// 鍋を閉じる処理（#16）ができるまでの暫定の上限。ゲストの Cookie（24時間）が切れると、その鍋に戻れる人がいなくなるため、それに合わせる。
+// 開始しただけで消えない鍋を、未ログインで増やせると、DO と全員の札の中身が残り続けるため
+export const playingTimeoutMs = 24 * 60 * 60 * 1000;
 
 export type PotParticipant =
   | { kind: "user"; userId: string; nickname: string }
@@ -40,6 +47,8 @@ export type UpdateHandResult =
   | { result: "started" };
 
 export type RemoveHandResult = "removed" | "notFound" | "started";
+
+export type StartResult = "started" | "notFound" | "forbidden" | "notReady" | "alreadyStarted";
 
 export type PotCredential = { userId?: string; guestToken?: string };
 
@@ -79,6 +88,7 @@ export class Pot extends DurableObject<Env> {
     settings: PotSettings;
     host: PotParticipant;
   }): Promise<"opened" | "alreadyOpened"> {
+    const deleteAt = new Date(Date.now() + waitingTimeoutMs);
     const alreadyOpened = this.ctx.storage.transactionSync(() => {
       // 開き済みの鍋を断るのは、招待トークンが衝突したときに、他人の鍋を上書きしないため
       if (this.db.select().from(schema.pot).get()) {
@@ -86,7 +96,12 @@ export class Pot extends DurableObject<Env> {
       }
       this.db
         .insert(schema.pot)
-        .values({ id: 1, inviteToken: input.inviteToken, ...input.settings })
+        .values({
+          id: 1,
+          inviteToken: input.inviteToken,
+          ...input.settings,
+          deleteAt: deleteAt.getTime(),
+        })
         .run();
       this.db
         .insert(schema.member)
@@ -106,7 +121,7 @@ export class Pot extends DurableObject<Env> {
     }
     // 書き込みの直後に、await を挟まず呼ぶのは、Cloudflare がアラームの操作を他の storage の操作と同じ規則で扱い、
     // 同じ区間の書き込みとまとめて確定するため。間に await を入れると、鍋だけが残り、30分で消すアラームがない状態がありうる
-    await this.ctx.storage.setAlarm(Date.now() + waitingTimeoutMs);
+    await this.ctx.storage.setAlarm(deleteAt);
     return "opened";
   }
 
@@ -144,6 +159,31 @@ export class Pot extends DurableObject<Env> {
     return this.db.select({ value: count() }).from(schema.member).get()?.value ?? 0;
   }
 
+  // 割り当てを読まないのは、実食まで誰にも返さないため。ここで返すのは、ラウンドの番号だけ
+  private progressOf(pot: typeof schema.pot.$inferSelect): PotProgress {
+    switch (pot.status) {
+      case "waiting":
+        return { stage: "waiting", round: null };
+      case "playing":
+      case "finished": {
+        const current = this.db
+          .select({ number: schema.round.number })
+          .from(schema.round)
+          .orderBy(desc(schema.round.number))
+          .get();
+        if (!current) {
+          throw new Error("開始した鍋にラウンドがありません");
+        }
+        return { stage: "draw", round: current };
+      }
+      default: {
+        // 進行状態を足したときに、ここで型の検査が失敗して、ビューへの対応付けを忘れないようにする
+        const unknownStatus: never = pot.status;
+        throw new Error(`知らない進行状態です: ${unknownStatus}`);
+      }
+    }
+  }
+
   // 参加者ごとに組み立てるのは、全員に同じものを送ってクライアントで隠す作りにしないため
   private buildView(viewer: Member): PotView | null {
     const pot = this.db.select().from(schema.pot).get();
@@ -163,13 +203,24 @@ export class Pot extends DurableObject<Env> {
       .groupBy(schema.member.id)
       .orderBy(schema.member.seat)
       .all()
-      .map(({ id, ...member }) => ({ ...member, isMe: id === viewer.id }));
-    const common = { capacity: pot.capacity, handSize: pot.handSize, members };
+      // 開始後に全員の枚数を固定するのは、F-08 で引かれた札が手札から減ると、配信される枚数の変化から、誰の手札が引かれたかを推測できるため。
+      // 開始できた時点で、全員の枚数は持ち込み枚数と同じ
+      .map(({ id, handCount, ...member }) => ({
+        ...member,
+        handCount: pot.status === "waiting" ? handCount : pot.handSize,
+        isMe: id === viewer.id,
+      }));
+    const common = {
+      capacity: pot.capacity,
+      rounds: pot.rounds,
+      handSize: pot.handSize,
+      members,
+      ...this.progressOf(pot),
+    };
     if (viewer.isHost) {
       return {
         role: "host",
         inviteToken: pot.inviteToken,
-        rounds: pot.rounds,
         drawnCards: pot.drawnCards,
         ...common,
       };
@@ -325,6 +376,85 @@ export class Pot extends DurableObject<Env> {
       this.broadcast();
     }
     return result;
+  }
+
+  // 条件の確認から状態の更新までを1回の同期処理にするのは、手札の取り消しと同時に開始されて、手札が足りないまま始まらないようにするため。
+  // 奉行かどうかを先に見るのは、奉行以外に、手札がそろっているかどうかを知らせないため
+  async start(credential: PotCredential): Promise<StartResult> {
+    const member = await this.findMember(credential);
+    if (!member) {
+      return "notFound";
+    }
+    if (!member.isHost) {
+      return "forbidden";
+    }
+    const deleteAt = new Date(Date.now() + playingTimeoutMs);
+    const result = this.ctx.storage.transactionSync((): StartResult => {
+      const pot = this.db.select().from(schema.pot).get();
+      if (!pot) {
+        return "notFound";
+      }
+      if (pot.status !== "waiting") {
+        return "alreadyStarted";
+      }
+      const handCounts = this.db
+        .select({ value: count(schema.hand.id) })
+        .from(schema.member)
+        .leftJoin(schema.hand, eq(schema.hand.memberId, schema.member.id))
+        .groupBy(schema.member.id)
+        .all();
+      const ready = isReadyToStart({
+        handCounts: handCounts.map(({ value }) => value),
+        capacity: pot.capacity,
+        handSize: pot.handSize,
+      });
+      if (!ready) {
+        return "notReady";
+      }
+      this.db.update(schema.pot).set({ status: "playing", deleteAt: deleteAt.getTime() }).run();
+      this.createFirstRound();
+      return "started";
+    });
+    if (result === "started") {
+      // finally で配信するのは、setAlarm が失敗しても、開始を確定した鍋の状態を全員に届けるため。
+      // アラームが置けなくても、削除の期限は deleteAt に確定しているので、古い30分のアラームが鳴っても、alarm() が期限まで張り直す
+      try {
+        // 書き込みの直後に、await を挟まず呼ぶ理由は、open() と同じ
+        await this.ctx.storage.setAlarm(deleteAt);
+      } finally {
+        this.broadcast();
+      }
+    }
+    return result;
+  }
+
+  // 開始と同じ transactionSync の中で呼ぶのは、playing なのにラウンドと割り当てがない状態を残さないため。
+  // ラウンド1だけにするのは、前のラウンドが終わった状態（実食、F-10）がまだ作れず、2ラウンド目の作り方を書いても確かめられないため
+  private createFirstRound() {
+    const members = this.db
+      .select({ id: schema.member.id })
+      .from(schema.member)
+      .orderBy(schema.member.seat)
+      .all();
+    const draweeIndexes = pickDerangement(members.length, randomInt);
+    const roundId = crypto.randomUUID();
+    this.db.insert(schema.round).values({ id: roundId, number: 1 }).run();
+    members.forEach((drawer, index) => {
+      const draweeIndex = draweeIndexes[index];
+      const drawee = draweeIndex === undefined ? undefined : members[draweeIndex];
+      if (!drawee) {
+        throw new Error("assignment out of range");
+      }
+      this.db
+        .insert(schema.assignment)
+        .values({
+          id: crypto.randomUUID(),
+          roundId,
+          drawerId: drawer.id,
+          draweeId: drawee.id,
+        })
+        .run();
+    });
   }
 
   // 呼び出し側が DO の名前に使っていても照合するのは、potId だけを知る人に、奉行名と人数を返さないようにするため
@@ -487,7 +617,14 @@ export class Pot extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    if (this.db.select().from(schema.pot).get()?.status !== "waiting") {
+    const pot = this.db.select().from(schema.pot).get();
+    // finished を消さないのは、閉じる処理（#16）が、鍋の記録を D1 に書き写してから削除するため
+    if (!pot || pot.status === "finished") {
+      return;
+    }
+    // 期限の前に鳴ったときに張り直すのは、置けるアラームが1つで、このアラームを消費すると、期限の削除が二度と鳴らないため
+    if (Date.now() < pot.deleteAt) {
+      await this.ctx.storage.setAlarm(pot.deleteAt);
       return;
     }
     // 先に閉じるのは、削除のあとに残る接続が、空の表を相手に待ち続けないため

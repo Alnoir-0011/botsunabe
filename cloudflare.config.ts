@@ -42,6 +42,12 @@ export default defineConfig({
         namespace: "1005",
         simple: { limit: 100, period: 60 },
       }),
+      // 開始は奉行の操作で、1つの鍋で1回しか起きない。札の操作の枠と分けるのは、
+      // 札の入れ替えの繰り返しが、開始の枠を使い切らないようにするため
+      POT_ACTION_LIMITER: bindings.rateLimit({
+        namespace: "1006",
+        simple: { limit: 30, period: 60 },
+      }),
       BETTER_AUTH_SECRET: bindings.secret(),
       BETTER_AUTH_URL: bindings.secret(),
       GITHUB_CLIENT_ID: bindings.secret(),

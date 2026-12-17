@@ -2,15 +2,11 @@ import { env } from "cloudflare:workers";
 import { createMiddleware } from "hono/factory";
 import { rateLimitKey } from "./rate-limit-key.ts";
 
+// 手書きのユニオンにしないのは、バインディングを足すたびに、ここも直す必要が出るため
+type LimiterName = Extract<keyof Env, `${string}_LIMITER`>;
+
 // Workers Rate Limiting は、Cloudflare のロケーションごとの近似値で、厳密な上限ではない
-export function limitRate(
-  limiter:
-    | "OPEN_POT_LIMITER"
-    | "READ_POT_LIMITER"
-    | "JOIN_POT_LIMITER"
-    | "WS_POT_LIMITER"
-    | "CARD_LIMITER",
-) {
+export function limitRate(limiter: LimiterName) {
   return createMiddleware(async (c, next) => {
     const { success } = await env[limiter].limit({
       key: rateLimitKey(c.req.header("cf-connecting-ip")),

@@ -19,7 +19,11 @@ describe("招待トークン", () => {
   });
 
   it.each([
-    ["乱数を書き換えた", (token: string) => `A${token.slice(1)}`],
+    // 元の先頭と同じ文字に置き換えない。先頭が A のトークン（約 1/64）で、何も書き換えないことになるため
+    [
+      "乱数を書き換えた",
+      (token: string) => `${token.startsWith("A") ? "B" : "A"}${token.slice(1)}`,
+    ],
     [
       "署名を書き換えた",
       (token: string) => `${token.slice(0, 32)}${token.endsWith("A") ? "B" : "A"}`,

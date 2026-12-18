@@ -46,7 +46,11 @@ describe("potRoomStage", () => {
     { name: "待合", potView: view({ stage: "waiting", round: null }), stage: "waiting" },
     {
       name: "開始したあと",
-      potView: view({ stage: "draw", round: { number: 1 } }),
+      potView: view({
+        stage: "draw",
+        round: { number: 1 },
+        draw: { drawnCount: 0, memberCount: 2, hasDrawn: false, slotCount: 3, seats: [] },
+      }),
       stage: "draw",
     },
   ])("$name のときは、$stage の段階にする", ({ potView, stage }) => {

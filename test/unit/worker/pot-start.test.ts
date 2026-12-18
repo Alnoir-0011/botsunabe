@@ -4,7 +4,7 @@ import { runExpiredAlarm } from "@test/worker/expire-pot.ts";
 import { origin, signIn } from "@test/worker/sign-in.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PotView } from "@/shared/pot-view.ts";
-import { playingTimeoutMs } from "@/worker/pot.ts";
+import { absentAfterMs, playingTimeoutMs } from "@/worker/pot.ts";
 
 const handSize = 2;
 
@@ -376,12 +376,17 @@ describe("割り当ての秘匿", () => {
 });
 
 describe("開始後の枚数の配信", () => {
-  it("開始後は、手札の行が減っても、全員の手札の枚数は持ち込み枚数のまま変わらない", async () => {
+  it("開始後は、札が引かれても、全員の手札の枚数は持ち込み枚数のまま変わらない", async () => {
     const pot = await openPot({ capacity: 3 });
     await start(pot);
-    await runInDurableObject(stubOf(pot.potId), (_instance, state) => {
-      state.storage.sql.exec("DELETE FROM hand WHERE rowid IN (SELECT rowid FROM hand LIMIT 3)");
-    });
+    for (const member of pot.members) {
+      const drawn = await request(`/api/pots/${pot.potId}/draw`, {
+        method: "POST",
+        cookie: member.cookie,
+        body: { position: 0 },
+      });
+      expect(drawn.status).toBe(204);
+    }
 
     for (const member of pot.members) {
       const view = await viewOf(pot, member);
@@ -392,7 +397,7 @@ describe("開始後の枚数の配信", () => {
 });
 
 describe("開始後の鍋の削除", () => {
-  it("開始すると、24時間後のアラームを置く", async () => {
+  it("開始すると、接続のない人の離脱判定（90秒後）にアラームを置く。接続している人だけなら、削除の期限（24時間後）に置く（pot-draw.test.ts）", async () => {
     const pot = await openPot({ capacity: 2 });
     const before = Date.now();
 
@@ -401,8 +406,8 @@ describe("開始後の鍋の削除", () => {
     const alarm = await runInDurableObject(stubOf(pot.potId), (_instance, state) =>
       state.storage.getAlarm(),
     );
-    expect(alarm).toBeGreaterThanOrEqual(before + playingTimeoutMs);
-    expect(alarm).toBeLessThanOrEqual(Date.now() + playingTimeoutMs);
+    expect(alarm).toBeGreaterThanOrEqual(before + absentAfterMs);
+    expect(alarm).toBeLessThanOrEqual(Date.now() + absentAfterMs);
   });
 
   it("開始すると、削除の期限を24時間後にする", async () => {

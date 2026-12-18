@@ -56,10 +56,24 @@ const limitHandBody = bodyLimit({
 // 読み出しでなく書き込みとして数えるのは、持ち込みと外すの繰り返しで、鍋の DO を叩き続けられないようにするため
 const limitCardRate = limitRate("CARD_LIMITER");
 
-// 開始を札の操作と分けるのは、cloudflare.config.ts の POT_ACTION_LIMITER と同じ理由
+// 開始と札を引く操作を札の操作と分けるのは、cloudflare.config.ts の POT_ACTION_LIMITER と同じ理由
 const limitPotActionRate = limitRate("POT_ACTION_LIMITER");
 
 const maxHandSize = potLimits.handSize.max;
+
+// 位置は 0 から持ち込み枚数の上限未満までの整数。本文は { position } だけなので、256バイトで足りる
+const limitDrawBody = bodyLimit({
+  maxSize: 256,
+  onError: (c) => c.json({ error: "Content Too Large" }, 413),
+});
+
+const drawBody = z.strictObject({
+  position: z
+    .number()
+    .int()
+    .min(0)
+    .max(maxHandSize - 1),
+});
 
 // 2つの形を1つの本文にするのは、API の経路を分けても、ログインの有無で受ける形が決まるため
 const bringBody = z.union([
@@ -120,6 +134,12 @@ async function readOpenBody(c: Context) {
   // catch するのは、JSON として読めない本文で例外になり、400 でなく 500 になるため
   const body = await c.req.json().catch(() => undefined);
   const shape = openBody.safeParse(body);
+  return shape.success ? shape.data : undefined;
+}
+
+async function readDrawBody(c: Context) {
+  const body = await c.req.json().catch(() => undefined);
+  const shape = drawBody.safeParse(body);
   return shape.success ? shape.data : undefined;
 }
 
@@ -304,6 +324,31 @@ export const pots = new Hono()
         return forbidden(c);
       case "notReady":
       case "alreadyStarted":
+        return conflict(c);
+    }
+  })
+  // 引いた札の位置も中身も返さない（204）。引いた本人にも、どの手札を引いたかを知らせないため。
+  // 409 の理由（引き済みと、引ける段階でないこと）を分けないのは、開始の 409 と同じ方針
+  .post("/:potId/draw", limitPotActionRate, limitDrawBody, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const body = await readDrawBody(c);
+    if (!body) {
+      return badRequest(c);
+    }
+    const result = await pot.draw(await getCredential(c, potId), body.position);
+    switch (result) {
+      case "drawn":
+        return c.body(null, 204);
+      case "notFound":
+        return notFound(c);
+      case "badPosition":
+        return badRequest(c);
+      case "notDrawing":
+      case "alreadyDrawn":
         return conflict(c);
     }
   })

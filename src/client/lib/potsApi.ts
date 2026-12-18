@@ -124,3 +124,15 @@ export async function startPot(potId: string): Promise<void> {
     throw new PotsApiError(response.status);
   }
 }
+
+// 成功しても本文がないのは、引いた本人にも、どの手札を引いたかを返さないため
+export async function drawCard(potId: string, position: number): Promise<void> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/draw`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ position }),
+  });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+}

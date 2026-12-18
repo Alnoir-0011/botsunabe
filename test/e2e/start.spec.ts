@@ -61,3 +61,69 @@ test.describe("開始", () => {
     await guest.context.close();
   });
 });
+
+test.describe("札を引く", () => {
+  test("札を選んで「この札を引く」で引く。選んでいる間は相手に「選択中」が出て、引くと引き終わりの印が付く", async ({
+    page,
+    browser,
+  }) => {
+    const inviteUrl = await openPotAsHost(page);
+    const guest = await joinAsGuest(browser, inviteUrl, "ゲスト花子");
+    await bringCards(page, "奉行");
+    await bringCards(guest.page, "花子");
+    await page.getByRole("button", { name: "開始" }).click();
+    for (const screen of [page, guest.page]) {
+      await expect(screen.getByRole("button", { name: /^裏向きの札/ })).toHaveCount(handSize);
+      await expect(screen.getByText("0 / 2人が引き終わった")).toBeVisible();
+      await expect(screen.getByRole("heading", { name: "裏向きの札から1枚選ぶ" })).toBeVisible();
+    }
+    await expect(page.getByRole("button", { name: "この札を引く" })).toBeDisabled();
+
+    await page.getByRole("button", { name: "裏向きの札 2" }).click();
+
+    await expect(page.getByRole("button", { name: "この札を引く" })).toBeEnabled();
+    await expect(guest.page.getByText("選択中")).toBeVisible();
+    await page.getByRole("button", { name: "この札を引く" }).click();
+
+    await expect(page.getByText("引きました。ほかの人を待っています。")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^裏向きの札/ })).toHaveCount(0);
+    await expect(guest.page.getByText("1 / 2人が引き終わった")).toBeVisible();
+    await expect(guest.page.getByText("選択中")).toHaveCount(0);
+    await expect(
+      guest.page.getByRole("list", { name: "参加者" }).getByText("、引き終わった"),
+    ).toHaveCount(1);
+    await expect(guest.page.getByRole("button", { name: /^裏向きの札/ })).toHaveCount(handSize);
+
+    await guest.page.getByRole("button", { name: "裏向きの札 1" }).click();
+    await guest.page.getByRole("button", { name: "この札を引く" }).click();
+
+    for (const screen of [page, guest.page]) {
+      await expect(screen.getByText("全員が引き終わりました。")).toBeVisible();
+      await expect(screen.getByText("2 / 2人が引き終わった")).toBeVisible();
+    }
+    await guest.context.close();
+  });
+
+  test("幅360pxで、「この札を引く」が固定され、札を覆わず、横スクロールが出ない", async ({
+    page,
+    browser,
+  }) => {
+    const inviteUrl = await openPotAsHost(page);
+    const guest = await joinAsGuest(browser, inviteUrl, "ゲスト花子");
+    await bringCards(page, "奉行");
+    await bringCards(guest.page, "花子");
+    await page.getByRole("button", { name: "開始" }).click();
+    const cards = page.getByRole("button", { name: /^裏向きの札/ });
+    await expect(cards).toHaveCount(handSize);
+
+    await page.evaluate("window.scrollTo(0, document.body.scrollHeight)");
+
+    const lastCard = await cards.last().boundingBox();
+    const action = await page.getByRole("button", { name: "この札を引く" }).boundingBox();
+    expect((lastCard?.y ?? 0) + (lastCard?.height ?? 0)).toBeLessThanOrEqual(action?.y ?? 0);
+    expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+      true,
+    );
+    await guest.context.close();
+  });
+});

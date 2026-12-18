@@ -1,14 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 430" width="390" height="430">
   <title>ふたをした土鍋をこたつで囲む</title>
   <defs>
-    <pattern id="koshi" width="30" height="30" patternUnits="userSpaceOnUse">
-      <rect width="30" height="30" fill="#A3402B" />
-      <path d="M0 15H30M15 0V30" stroke="#BC5538" stroke-width="3" />
-    </pattern>
+    <clipPath id="koshi-clip">
+      <rect x="18" y="26" width="354" height="380" rx="30" />
+    </clipPath>
   </defs>
   <rect width="390" height="430" fill="#2C221B" />
   <path d="M0 60H390M0 160H390M0 260H390M0 360H390M130 0V60M260 60V160M130 160V260M260 260V360M130 360V430" stroke="#3A2E24" stroke-width="2" fill="none" />
-  <rect x="18" y="26" width="354" height="380" rx="30" fill="url(#koshi)" />
+  <g clip-path="url(#koshi-clip)">
+    <rect x="18" y="26" width="354" height="380" fill="#A3402B" />
+    <path d="M18 45H372 M18 75H372 M18 105H372 M18 135H372 M18 165H372 M18 195H372 M18 225H372 M18 255H372 M18 285H372 M18 315H372 M18 345H372 M18 375H372 M18 405H372 M45 26V406 M75 26V406 M105 26V406 M135 26V406 M165 26V406 M195 26V406 M225 26V406 M255 26V406 M285 26V406 M315 26V406 M345 26V406" stroke="#BC5538" stroke-width="3" fill="none" />
+  </g>
   <rect x="18" y="26" width="354" height="380" rx="30" fill="none" stroke="#7E2F1F" stroke-width="3" />
   <rect x="68" y="82" width="254" height="254" rx="10" fill="#D4A56C" stroke="#8A5A33" stroke-width="7" />
   <path d="M90 120 Q195 110 300 124 M86 250 Q190 262 304 246 M96 300 Q200 292 296 306" fill="none" stroke="#C08F57" stroke-width="2" />

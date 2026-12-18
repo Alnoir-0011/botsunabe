@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { and, count, desc, eq, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, isNull, max, sql } from "drizzle-orm";
 import { type DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import type { CardInput } from "../shared/card.ts";
@@ -12,12 +12,14 @@ import {
   type PotSettings,
   waitingTimeoutMinutes,
 } from "../shared/pot-settings.ts";
-import type { PotProgress, PotView } from "../shared/pot-view.ts";
+import type { DrawProgress, PotProgress, PotView } from "../shared/pot-view.ts";
 import { pickDerangement } from "./pot/derangement.ts";
+import { selectDrawableHandIds } from "./pot/drawable-hands.ts";
 import { parseClientMessage } from "./pot/messages.ts";
 import migrations from "./pot/migrations/migrations.js";
 import { randomInt } from "./pot/random.ts";
 import * as schema from "./pot/schema.ts";
+import { shuffle } from "./pot/shuffle.ts";
 import { digestGuestToken, sameToken } from "./pot/tokens.ts";
 
 // 開始されない鍋を放置しないための期限。参加や操作では延ばさない
@@ -26,6 +28,14 @@ export const waitingTimeoutMs = waitingTimeoutMinutes * 60 * 1000;
 // 鍋を閉じる処理（#16）ができるまでの暫定の上限。ゲストの Cookie（24時間）が切れると、その鍋に戻れる人がいなくなるため、それに合わせる。
 // 開始しただけで消えない鍋を、未ログインで増やせると、DO と全員の札の中身が残り続けるため
 export const playingTimeoutMs = 24 * 60 * 60 * 1000;
+
+// 接続が全部切れてから、サーバーが代わりに引くまでの時間（F-08）
+export const absentAfterMs = 90 * 1000;
+
+// 最後の生存確認（ping の自動応答）から、この時間たった接続は、生きているとみなさない。
+// 閉じの通知を待たないのは、回線が黙って落ちた接続は、エッジが検知するまで残り、その間は離脱の印が付かず、鍋が止まるため。
+// 画面の ping は25秒ごと。75秒にするのは、裏のタブでブラウザがタイマーを1分に1回まで遅らせても、生きている接続を切らないため
+export const staleAfterMs = 75 * 1000;
 
 export type PotParticipant =
   | { kind: "user"; userId: string; nickname: string }
@@ -48,6 +58,8 @@ export type UpdateHandResult =
 
 export type RemoveHandResult = "removed" | "notFound" | "started";
 
+export type DrawResult = "drawn" | "notFound" | "notDrawing" | "alreadyDrawn" | "badPosition";
+
 export type StartResult = "started" | "notFound" | "forbidden" | "notReady" | "alreadyStarted";
 
 export type PotCredential = { userId?: string; guestToken?: string };
@@ -59,16 +71,29 @@ export const potGuestTokenHeader = "x-pot-guest-token";
 type Member = typeof schema.member.$inferSelect;
 
 // メモリに状態を持たず、休止から戻っても、印だけで SQLite から組み立て直せるようにする
-type Attachment = { memberId: string; connectedAt: number; lastRefreshAt?: number };
+type Attachment = {
+  memberId: string;
+  connectedAt: number;
+  lastRefreshAt?: number;
+  // 札を選んでいる最中か。接続の印に持つのは、休止から戻っても、接続が続く間は残り、接続が切れれば一緒に消えるため
+  selecting?: boolean;
+};
 
 // 上限で新しい接続を断らないのは、回線が切れたまま閉じた通知が来ない古い接続が、サーバー側に残る間、つなぎ直す人が締め出されるため
 const maxSocketsPerMember = 8;
+
+// 選択中にする切り替えを捨てるのは、送り続けられて、全員への配信が増え続けないため。
+// 間引きを参加者ごとにするのは、接続ごとだと、接続を8本開いた分だけ緩むため。
+// 選択中をやめる切り替えは捨てない。捨てると、画面ではやめたのに、サーバーが選択中のまま残るため
+const minSelectingIntervalMs = 500;
 
 // refresh を捨てるのは、つないだあとの高頻度の送信が、DO の稼働時間とクエリを増やし続けるため
 const minRefreshIntervalMs = 2000;
 
 export class Pot extends DurableObject<Env> {
   private readonly db: DrizzleSqliteDODatabase<typeof schema>;
+  // メモリに持つのは、休止で消えても、間引きが一度緩むだけで済むため
+  private readonly selectingStartedAt = new Map<string, number>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -159,22 +184,22 @@ export class Pot extends DurableObject<Env> {
     return this.db.select({ value: count() }).from(schema.member).get()?.value ?? 0;
   }
 
-  // 割り当てを読まないのは、実食まで誰にも返さないため。ここで返すのは、ラウンドの番号だけ
-  private progressOf(pot: typeof schema.pot.$inferSelect): PotProgress {
+  // 割り当ては、引き終わりの集計にだけ読む（drawProgressOf）。実食まで誰にも返さないため、誰が誰の手札から引くかは返さない
+  private progressOf(pot: typeof schema.pot.$inferSelect, viewer: Member): PotProgress {
     switch (pot.status) {
       case "waiting":
         return { stage: "waiting", round: null };
       case "playing":
       case "finished": {
-        const current = this.db
-          .select({ number: schema.round.number })
-          .from(schema.round)
-          .orderBy(desc(schema.round.number))
-          .get();
+        const current = this.currentRound();
         if (!current) {
           throw new Error("開始した鍋にラウンドがありません");
         }
-        return { stage: "draw", round: current };
+        return {
+          stage: "draw",
+          round: { number: current.number },
+          draw: this.drawProgressOf(current.id, viewer),
+        };
       }
       default: {
         // 進行状態を足したときに、ここで型の検査が失敗して、ビューへの対応付けを忘れないようにする
@@ -182,6 +207,52 @@ export class Pot extends DurableObject<Env> {
         throw new Error(`知らない進行状態です: ${unknownStatus}`);
       }
     }
+  }
+
+  private currentRound() {
+    return this.db
+      .select({ id: schema.round.id, number: schema.round.number, status: schema.round.status })
+      .from(schema.round)
+      .orderBy(desc(schema.round.number))
+      .get();
+  }
+
+  // 席ごとの引き終わりは返すが、誰の手札から引いたかは返さない。割り当てと手札の ID は通信に含めない
+  private drawProgressOf(roundId: string, viewer: Member): DrawProgress {
+    const assignments = this.db
+      .select({
+        id: schema.assignment.id,
+        drawerId: schema.assignment.drawerId,
+        drawnHandId: schema.assignment.drawnHandId,
+        seat: schema.member.seat,
+      })
+      .from(schema.assignment)
+      .innerJoin(schema.member, eq(schema.member.id, schema.assignment.drawerId))
+      .where(eq(schema.assignment.roundId, roundId))
+      .orderBy(schema.member.seat)
+      .all();
+    const mine = assignments.find(({ drawerId }) => drawerId === viewer.id);
+    const hasDrawn = mine !== undefined && mine.drawnHandId !== null;
+    const slotCount =
+      mine === undefined || hasDrawn
+        ? 0
+        : (this.db
+            .select({ value: count() })
+            .from(schema.drawSlot)
+            .where(eq(schema.drawSlot.assignmentId, mine.id))
+            .get()?.value ?? 0);
+    return {
+      drawnCount: assignments.filter(({ drawnHandId }) => drawnHandId !== null).length,
+      memberCount: assignments.length,
+      hasDrawn,
+      slotCount,
+      // 席ごとに返すのは、誰が引き終わったかを画面に出すため。誰の手札から引いたかは含めない
+      seats: assignments.map(({ drawerId, drawnHandId, seat }) => ({
+        seat,
+        hasDrawn: drawnHandId !== null,
+        isSelecting: drawnHandId === null && this.isSelectingMember(drawerId),
+      })),
+    };
   }
 
   // 参加者ごとに組み立てるのは、全員に同じものを送ってクライアントで隠す作りにしないため
@@ -215,7 +286,7 @@ export class Pot extends DurableObject<Env> {
       rounds: pot.rounds,
       handSize: pot.handSize,
       members,
-      ...this.progressOf(pot),
+      ...this.progressOf(pot, viewer),
     };
     if (viewer.isHost) {
       return {
@@ -419,8 +490,9 @@ export class Pot extends DurableObject<Env> {
       // finally で配信するのは、setAlarm が失敗しても、開始を確定した鍋の状態を全員に届けるため。
       // アラームが置けなくても、削除の期限は deleteAt に確定しているので、古い30分のアラームが鳴っても、alarm() が期限まで張り直す
       try {
-        // 書き込みの直後に、await を挟まず呼ぶ理由は、open() と同じ
-        await this.ctx.storage.setAlarm(deleteAt);
+        // 書き込みの直後に、await を挟まず呼ぶ理由は、open() と同じ。
+        // 開始の直後から、接続のない人の離脱判定（90秒）が始まるので、削除の期限だけでなく、その期限も見て置く
+        await this.scheduleAlarm();
       } finally {
         this.broadcast();
       }
@@ -439,22 +511,346 @@ export class Pot extends DurableObject<Env> {
     const draweeIndexes = pickDerangement(members.length, randomInt);
     const roundId = crypto.randomUUID();
     this.db.insert(schema.round).values({ id: roundId, number: 1 }).run();
+    const drawnCards = this.db.select().from(schema.pot).get()?.drawnCards ?? "keep";
+    const drawnHandIds = this.drawnHandIds();
     members.forEach((drawer, index) => {
       const draweeIndex = draweeIndexes[index];
       const drawee = draweeIndex === undefined ? undefined : members[draweeIndex];
       if (!drawee) {
         throw new Error("assignment out of range");
       }
+      const assignmentId = crypto.randomUUID();
       this.db
         .insert(schema.assignment)
-        .values({
-          id: crypto.randomUUID(),
-          roundId,
-          drawerId: drawer.id,
-          draweeId: drawee.id,
-        })
+        .values({ id: assignmentId, roundId, drawerId: drawer.id, draweeId: drawee.id })
+        .run();
+      this.createDrawSlots({ assignmentId, draweeId: drawee.id, drawnCards, drawnHandIds });
+    });
+    // 開始の時点で接続のない人も、ここから90秒を数える。切断の通知だけに頼ると、一度も接続しなかった人の分が引かれない
+    const now = Date.now();
+    for (const { id } of members) {
+      if (!this.hasLiveSocket(id)) {
+        this.db
+          .update(schema.member)
+          .set({ offlineSince: now })
+          .where(eq(schema.member.id, id))
+          .run();
+      }
+    }
+  }
+
+  private drawnHandIds(): Set<string> {
+    return new Set(
+      this.db
+        .select({ drawnHandId: schema.assignment.drawnHandId })
+        .from(schema.assignment)
+        .where(isNotNull(schema.assignment.drawnHandId))
+        .all()
+        .flatMap(({ drawnHandId }) => drawnHandId ?? []),
+    );
+  }
+
+  // 位置と手札の対応を、ラウンドの開始時に保存するのは、再接続しても並びが変わらず、引く人が選んだ位置が同じ札を指すため。
+  // 並べ替えは割り当てと同じ乱数（crypto）で行う。手札の行の順（持ち込んだ順）のままだと、持ち主が並びを予測できる
+  private createDrawSlots(input: {
+    assignmentId: string;
+    draweeId: string;
+    drawnCards: "keep" | "remove";
+    drawnHandIds: ReadonlySet<string>;
+  }) {
+    const handIds = this.db
+      .select({ id: schema.hand.id })
+      .from(schema.hand)
+      .where(eq(schema.hand.memberId, input.draweeId))
+      .orderBy(sql`rowid`)
+      .all()
+      .map(({ id }) => id);
+    const drawable = selectDrawableHandIds({
+      drawnCards: input.drawnCards,
+      handIds,
+      drawnHandIds: input.drawnHandIds,
+    });
+    shuffle(drawable, randomInt).forEach((handId, position) => {
+      this.db
+        .insert(schema.drawSlot)
+        .values({ assignmentId: input.assignmentId, position, handId })
         .run();
     });
+  }
+
+  // 引く操作は、位置だけを受け取る。どの手札かは、サーバーの対応表だけが知る。
+  // 引き済みの確認を位置の確認より先にするのは、二重クリックの再送が、位置の誤りでなく引き済みになるため
+  async draw(credential: PotCredential, position: number): Promise<DrawResult> {
+    const member = await this.findMember(credential);
+    if (!member) {
+      return "notFound";
+    }
+    const result = this.ctx.storage.transactionSync((): DrawResult => {
+      const pot = this.db.select().from(schema.pot).get();
+      if (!pot) {
+        return "notFound";
+      }
+      const round = this.currentRound();
+      if (pot.status !== "playing" || !round || round.status !== "drawing") {
+        return "notDrawing";
+      }
+      const mine = this.db
+        .select()
+        .from(schema.assignment)
+        .where(
+          and(eq(schema.assignment.roundId, round.id), eq(schema.assignment.drawerId, member.id)),
+        )
+        .get();
+      if (!mine) {
+        return "notDrawing";
+      }
+      if (mine.drawnHandId !== null) {
+        return "alreadyDrawn";
+      }
+      const slot = this.db
+        .select()
+        .from(schema.drawSlot)
+        .where(
+          and(eq(schema.drawSlot.assignmentId, mine.id), eq(schema.drawSlot.position, position)),
+        )
+        .get();
+      if (!slot) {
+        return "badPosition";
+      }
+      this.db
+        .update(schema.assignment)
+        .set({ drawnHandId: slot.handId })
+        .where(and(eq(schema.assignment.id, mine.id), isNull(schema.assignment.drawnHandId)))
+        .run();
+      return "drawn";
+    });
+    if (result === "drawn") {
+      // 引いた人の選択中を下ろしてから配信するのは、配信された状態に「引き終わったのに選択中」が残らないため
+      this.clearSelecting(member.id);
+      this.broadcast();
+    }
+    return result;
+  }
+
+  private isSelectingSocket(ws: WebSocket): boolean {
+    try {
+      return (ws.deserializeAttachment() as Attachment | null)?.selecting === true;
+    } catch {
+      return false;
+    }
+  }
+
+  // 閉じかけの接続や、生存確認が途絶えた接続を数えないのは、選択中が残り続けないため
+  private isSelectingMember(memberId: string): boolean {
+    return this.ctx
+      .getWebSockets(memberId)
+      .some((ws) => this.isLive(ws) && this.isSelectingSocket(ws));
+  }
+
+  private clearSelecting(memberId: string): void {
+    for (const ws of this.ctx.getWebSockets(memberId)) {
+      const attachment = ws.deserializeAttachment() as Attachment | null;
+      if (attachment?.selecting) {
+        ws.serializeAttachment({ ...attachment, selecting: false } satisfies Attachment);
+      }
+    }
+  }
+
+  // 選べるのは、自分の分をまだ引いていない間だけ。ほかのときに送られても、状態を変えず、配信もしない
+  private canSelect(memberId: string): boolean {
+    const pot = this.db.select().from(schema.pot).get();
+    const round = this.currentRound();
+    if (pot?.status !== "playing" || !round || round.status !== "drawing") {
+      return false;
+    }
+    const mine = this.db
+      .select({ drawnHandId: schema.assignment.drawnHandId })
+      .from(schema.assignment)
+      .where(and(eq(schema.assignment.roundId, round.id), eq(schema.assignment.drawerId, memberId)))
+      .get();
+    return mine !== undefined && mine.drawnHandId === null;
+  }
+
+  private setSelecting(ws: WebSocket, attachment: Attachment, selecting: boolean): void {
+    if ((attachment.selecting ?? false) === selecting) {
+      return;
+    }
+    const { memberId } = attachment;
+    const wasSelecting = this.isSelectingMember(memberId);
+    if (selecting) {
+      if (!this.canSelect(memberId)) {
+        return;
+      }
+      if (!wasSelecting) {
+        const now = Date.now();
+        const startedAt = this.selectingStartedAt.get(memberId);
+        if (startedAt !== undefined && now - startedAt < minSelectingIntervalMs) {
+          return;
+        }
+        this.selectingStartedAt.set(memberId, now);
+      }
+    }
+    ws.serializeAttachment({ ...attachment, selecting } satisfies Attachment);
+    // 参加者として変わったときだけ配信するのは、同じ人の別の接続の切り替えで、全員への配信が増えないため
+    if (this.isSelectingMember(memberId) !== wasSelecting) {
+      this.broadcast();
+    }
+  }
+
+  // 接続してから、または ping の自動応答があってから、最後に生きていると分かった時刻
+  private lastSeenAt(ws: WebSocket): number {
+    let connectedAt = 0;
+    try {
+      connectedAt = (ws.deserializeAttachment() as Attachment | null)?.connectedAt ?? 0;
+    } catch {}
+    return Math.max(connectedAt, this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0);
+  }
+
+  private isLive(ws: WebSocket, now = Date.now()): boolean {
+    return ws.readyState === WebSocket.READY_STATE_OPEN && now - this.lastSeenAt(ws) < staleAfterMs;
+  }
+
+  // webSocketClose の時点で、閉じる接続が一覧に残るかは、実行環境の実装に任せない。readyState と呼び出し元の接続で除く
+  private hasLiveSocket(memberId: string, except?: WebSocket): boolean {
+    const now = Date.now();
+    return this.ctx.getWebSockets(memberId).some((ws) => ws !== except && this.isLive(ws, now));
+  }
+
+  // 閉じの通知が来ないまま、生存確認が途絶えた接続だけの人にも、離脱の印を付ける。通知だけに頼ると、黙って落ちた接続の人の分が引かれない
+  private markStaleMembersOffline(now: number): boolean {
+    const round = this.currentRound();
+    if (round?.status !== "drawing") {
+      return false;
+    }
+    const waiting = this.db
+      .select({ memberId: schema.member.id })
+      .from(schema.assignment)
+      .innerJoin(schema.member, eq(schema.member.id, schema.assignment.drawerId))
+      .where(
+        and(
+          eq(schema.assignment.roundId, round.id),
+          isNull(schema.assignment.drawnHandId),
+          isNull(schema.member.offlineSince),
+        ),
+      )
+      .all();
+    let marked = false;
+    for (const { memberId } of waiting) {
+      if (!this.hasLiveSocket(memberId)) {
+        this.db
+          .update(schema.member)
+          .set({ offlineSince: now })
+          .where(eq(schema.member.id, memberId))
+          .run();
+        marked = true;
+      }
+    }
+    return marked;
+  }
+
+  // 接続が全部切れた人の分を、90秒たったあとにサーバーが代わりに引く。
+  // 接続が戻っていた人は、離脱の印を消すだけにする。印を残すと、過ぎた期限でアラームが即座に鳴り続けるため
+  private drawForAbsentMembers(now: number): boolean {
+    return this.ctx.storage.transactionSync(() => {
+      const pot = this.db.select().from(schema.pot).get();
+      const round = this.currentRound();
+      if (pot?.status !== "playing" || !round || round.status !== "drawing") {
+        return false;
+      }
+      const due = this.db
+        .select({
+          assignmentId: schema.assignment.id,
+          memberId: schema.member.id,
+          offlineSince: schema.member.offlineSince,
+        })
+        .from(schema.assignment)
+        .innerJoin(schema.member, eq(schema.member.id, schema.assignment.drawerId))
+        .where(
+          and(
+            eq(schema.assignment.roundId, round.id),
+            isNull(schema.assignment.drawnHandId),
+            isNotNull(schema.member.offlineSince),
+          ),
+        )
+        .all()
+        .filter(({ offlineSince }) => offlineSince !== null && offlineSince + absentAfterMs <= now);
+      let drew = false;
+      for (const { assignmentId, memberId } of due) {
+        if (this.hasLiveSocket(memberId)) {
+          this.db
+            .update(schema.member)
+            .set({ offlineSince: null })
+            .where(eq(schema.member.id, memberId))
+            .run();
+          continue;
+        }
+        const slots = this.db
+          .select({ handId: schema.drawSlot.handId })
+          .from(schema.drawSlot)
+          .where(eq(schema.drawSlot.assignmentId, assignmentId))
+          .all();
+        if (slots.length === 0) {
+          // 印を消すのは、残すと、過ぎた期限でアラームが即座に鳴り続けるため
+          this.db
+            .update(schema.member)
+            .set({ offlineSince: null })
+            .where(eq(schema.member.id, memberId))
+            .run();
+          continue;
+        }
+        const picked = slots[randomInt(slots.length)];
+        if (!picked) {
+          continue;
+        }
+        this.db
+          .update(schema.assignment)
+          .set({ drawnHandId: picked.handId, drawnByServer: true })
+          .where(and(eq(schema.assignment.id, assignmentId), isNull(schema.assignment.drawnHandId)))
+          .run();
+        drew = true;
+      }
+      return drew;
+    });
+  }
+
+  // 置けるアラームは1つなので、削除の期限と、次の離脱判定の期限の早いほうに置く
+  private nextAlarmAt(pot: typeof schema.pot.$inferSelect): number {
+    const round = this.currentRound();
+    if (pot.status !== "playing" || !round || round.status !== "drawing") {
+      return pot.deleteAt;
+    }
+    const undrawn = this.db
+      .select({ memberId: schema.member.id, offlineSince: schema.member.offlineSince })
+      .from(schema.assignment)
+      .innerJoin(schema.member, eq(schema.member.id, schema.assignment.drawerId))
+      .where(and(eq(schema.assignment.roundId, round.id), isNull(schema.assignment.drawnHandId)))
+      .all();
+    const now = Date.now();
+    return Math.min(
+      pot.deleteAt,
+      ...undrawn.flatMap(({ memberId, offlineSince }) => {
+        if (offlineSince !== null) {
+          return [offlineSince + absentAfterMs];
+        }
+        // 生存確認が途絶える時刻に鳴らすのは、閉じの通知が来ない接続を、alarm() が離脱として見つけるため。
+        // 1秒の下限を置くのは、すでに途絶えているときに、アラームが続けて鳴らないため
+        const lastSeen = this.ctx
+          .getWebSockets(memberId)
+          .filter((ws) => ws.readyState === WebSocket.READY_STATE_OPEN)
+          .map((ws) => this.lastSeenAt(ws));
+        return lastSeen.length === 0
+          ? []
+          : [Math.max(Math.max(...lastSeen) + staleAfterMs, now + 1000)];
+      }),
+    );
+  }
+
+  // 書き込みの直後に await を挟まず setAlarm を呼ぶため、この関数は await の前に setAlarm へ届くように保つ（open() と同じ理由）
+  private async scheduleAlarm(): Promise<void> {
+    const pot = this.db.select().from(schema.pot).get();
+    if (pot) {
+      await this.ctx.storage.setAlarm(this.nextAlarmAt(pot));
+    }
   }
 
   // 呼び出し側が DO の名前に使っていても照合するのは、potId だけを知る人に、奉行名と人数を返さないようにするため
@@ -527,6 +923,13 @@ export class Pot extends DurableObject<Env> {
       return Response.json({ error: "Not Found" }, { status: 404 });
     }
     this.closeOldestSocketIfFull(member.id);
+    if (member.offlineSince !== null) {
+      this.db
+        .update(schema.member)
+        .set({ offlineSince: null })
+        .where(eq(schema.member.id, member.id))
+        .run();
+    }
     const { 0: client, 1: server } = new WebSocketPair();
     // accept() でなく acceptWebSocket() にするのは、接続を持ったまま DO を休止させるため
     this.ctx.acceptWebSocket(server, [member.id]);
@@ -556,6 +959,12 @@ export class Pot extends DurableObject<Env> {
       return;
     }
     const attachment = ws.deserializeAttachment() as Attachment | null;
+    if (parsed.message.type === "selecting") {
+      if (attachment) {
+        this.setSelecting(ws, attachment, parsed.message.selecting);
+      }
+      return;
+    }
     if (attachment) {
       const now = Date.now();
       if (
@@ -567,6 +976,46 @@ export class Pot extends DurableObject<Env> {
       ws.serializeAttachment({ ...attachment, lastRefreshAt: now } satisfies Attachment);
     }
     this.sendState(ws);
+  }
+
+  async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    // 閉じ返さないと、古い互換性日付では、接続が閉じかけのまま残る。1005 と 1006 は送れない値なので、正常終了に置き換える
+    this.closeQuietly(ws, code === 1005 || code === 1006 ? 1000 : code, "closed");
+    await this.onSocketGone(ws);
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    await this.onSocketGone(ws);
+  }
+
+  // 離脱の印は、開始後の鍋にだけ付ける。待合では、接続が切れても何も困らず、開始のときに接続のない人へ付けるため
+  private async onSocketGone(ws: WebSocket): Promise<void> {
+    // 選択中の接続が閉じたら、全員に知らせる。閉じかけの接続は isSelectingMember が数えないので、配信すれば消える
+    const wasSelecting = this.isSelectingSocket(ws);
+    try {
+      await this.markOffline(ws);
+    } finally {
+      if (wasSelecting) {
+        this.broadcast();
+      }
+    }
+  }
+
+  private async markOffline(ws: WebSocket): Promise<void> {
+    const memberId = this.ctx.getTags(ws)[0];
+    if (memberId === undefined || this.hasLiveSocket(memberId, ws)) {
+      return;
+    }
+    const pot = this.db.select().from(schema.pot).get();
+    if (pot?.status !== "playing") {
+      return;
+    }
+    this.db
+      .update(schema.member)
+      .set({ offlineSince: Date.now() })
+      .where(and(eq(schema.member.id, memberId), isNull(schema.member.offlineSince)))
+      .run();
+    await this.scheduleAlarm();
   }
 
   broadcast(): void {
@@ -622,9 +1071,25 @@ export class Pot extends DurableObject<Env> {
     if (!pot || pot.status === "finished") {
       return;
     }
-    // 期限の前に鳴ったときに張り直すのは、置けるアラームが1つで、このアラームを消費すると、期限の削除が二度と鳴らないため
-    if (Date.now() < pot.deleteAt) {
-      await this.ctx.storage.setAlarm(pot.deleteAt);
+    const now = Date.now();
+    // 期限の前に鳴ったときに張り直すのは、置けるアラームが1つで、このアラームを消費すると、期限の削除が二度と鳴らないため。
+    // 離脱判定で鳴ったときも、ここを通り、削除の期限か次の離脱判定の期限に置き直す
+    if (now < pot.deleteAt) {
+      let changed = false;
+      try {
+        // finally で張り直すのは、引く処理が失敗しても、削除の期限のアラームを残すため
+        try {
+          const marked = this.markStaleMembersOffline(now);
+          changed = this.drawForAbsentMembers(now) || marked;
+        } finally {
+          await this.scheduleAlarm();
+        }
+      } finally {
+        // 配信を最後にするのは、アラームの再試行では、引き済みで changed が false になり、配信が二度と出ないため
+        if (changed) {
+          this.broadcast();
+        }
+      }
       return;
     }
     // 先に閉じるのは、削除のあとに残る接続が、空の表を相手に待ち続けないため

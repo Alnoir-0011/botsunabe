@@ -505,6 +505,13 @@ describe("受け取るメッセージの検証", () => {
     ["JSON でない本文", "not json", 1008],
     ["知らない種類", JSON.stringify({ type: "start" }), 1008],
     ["知らない項目がある", JSON.stringify({ type: "refresh", extra: 1 }), 1008],
+    ["selecting に真偽値がない", JSON.stringify({ type: "selecting" }), 1008],
+    ["selecting が文字列", JSON.stringify({ type: "selecting", selecting: "true" }), 1008],
+    [
+      "selecting に知らない項目がある",
+      JSON.stringify({ type: "selecting", selecting: true, extra: 1 }),
+      1008,
+    ],
     ["配列", "[]", 1008],
     ["大きすぎる本文", JSON.stringify({ type: "refresh", pad: "a".repeat(300) }), 1009],
   ])("%sは、接続を閉じる", async (_name, text, code) => {

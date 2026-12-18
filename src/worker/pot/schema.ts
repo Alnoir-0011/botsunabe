@@ -1,5 +1,12 @@
 import { sql } from "drizzle-orm";
-import { check, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  check,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 import { seasoningIds } from "../../shared/seasoning.ts";
 
 export const pot = sqliteTable(
@@ -41,6 +48,8 @@ export const member = sqliteTable(
     isHost: integer("is_host", { mode: "boolean" }).notNull(),
     // ゲストトークンそのものは持たない。漏れても、なりすませないようにするため
     guestTokenDigest: text("guest_token_digest"),
+    // 接続が全部切れた時刻。空は、接続中か、まだ離脱とみなさないこと。離脱判定（90秒）は、この時刻から数える
+    offlineSince: integer("offline_since"),
   },
   (table) => [
     check(
@@ -120,10 +129,33 @@ export const assignment = sqliteTable(
     // onDelete を指定しないのは、手札の行を消して、引かれた記録を失う実装を、外部キー違反で気づけるようにするため。
     // 「消す」の鍋でも手札の行は消さず、どの手札が引かれたかをこの列から求める
     drawnHandId: text("drawn_hand_id").references(() => hand.id),
+    // 抜けた人の分をサーバーが代わりに引いたかの記録。F-20 が、投票する人から除くときに読む。画面にも通信にも出さない
+    drawnByServer: integer("drawn_by_server", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [
     uniqueIndex("assignment_round_drawer_unique").on(table.roundId, table.drawerId),
     uniqueIndex("assignment_round_drawee_unique").on(table.roundId, table.draweeId),
     check("assignment_not_self", sql`${table.drawerId} <> ${table.draweeId}`),
+  ],
+);
+
+// 引く人が選ぶ「位置」から、手札への対応。位置は並びの番号だけで、手札の ID は通信に載せない。
+// ラウンドの開始時に保存するのは、再接続しても並びが変わらないようにするため。
+// hand への外部キーに onDelete を付けないのは、assignment.drawn_hand_id と同じ理由
+export const drawSlot = sqliteTable(
+  "draw_slot",
+  {
+    assignmentId: text("assignment_id")
+      .notNull()
+      .references(() => assignment.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    handId: text("hand_id")
+      .notNull()
+      .references(() => hand.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.assignmentId, table.position] }),
+    uniqueIndex("draw_slot_assignment_hand_unique").on(table.assignmentId, table.handId),
+    check("draw_slot_position_not_negative", sql`${table.position} >= 0`),
   ],
 );

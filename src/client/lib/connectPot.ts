@@ -51,7 +51,13 @@ function isStateMessage(value: unknown): value is PotServerMessage {
   );
 }
 
-export function connectPot(potId: string, { onView, onStatus }: Handlers): () => void {
+export type PotSocket = {
+  stop: () => void;
+  // 開いていない間に送ったものは捨てる。画面は、つなぎ直したあとに、必要な状態を送り直す
+  send: (message: PotClientMessage) => void;
+};
+
+export function connectPot(potId: string, { onView, onStatus }: Handlers): PotSocket {
   let stopped = false;
   let socket: WebSocket | undefined;
   let attempt = 0;
@@ -178,7 +184,7 @@ export function connectPot(potId: string, { onView, onStatus }: Handlers): () =>
   window.addEventListener("online", onOnline);
   open();
 
-  return () => {
+  const stop = () => {
     stopped = true;
     clearTimeout(reconnectTimer);
     clearHeartbeat();
@@ -189,4 +195,5 @@ export function connectPot(potId: string, { onView, onStatus }: Handlers): () =>
       socket.close();
     }
   };
+  return { stop, send };
 }

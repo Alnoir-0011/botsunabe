@@ -1,7 +1,10 @@
 import * as z from "zod";
 import { maxClientMessageLength, type PotClientMessage } from "../../shared/pot-messages.ts";
 
-const clientMessage = z.strictObject({ type: z.literal("refresh") });
+const clientMessage = z.union([
+  z.strictObject({ type: z.literal("refresh") }),
+  z.strictObject({ type: z.literal("selecting"), selecting: z.boolean() }),
+]);
 
 export type ClientMessageResult = { message: PotClientMessage } | { error: "tooBig" | "invalid" };
 

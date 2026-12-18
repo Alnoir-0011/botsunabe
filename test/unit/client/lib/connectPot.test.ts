@@ -1,6 +1,6 @@
 import { FakeWebSocket } from "@test/client/fakeWebSocket.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { connectPot, type PotConnectionStatus } from "@/client/lib/connectPot.ts";
+import { connectPot, type PotConnectionStatus, type PotSocket } from "@/client/lib/connectPot.ts";
 import type { PotView } from "@/shared/pot-view.ts";
 
 const view: PotView = {
@@ -17,12 +17,15 @@ let statuses: PotConnectionStatus[];
 let views: PotView[];
 let potResponse: () => Response;
 let stop: () => void;
+let send: PotSocket["send"];
 
 function start(potId = "pot-1") {
-  stop = connectPot(potId, {
+  const socket = connectPot(potId, {
     onView: (next) => views.push(next),
     onStatus: (status) => statuses.push(status),
   });
+  stop = socket.stop;
+  send = socket.send;
 }
 
 const currentStatus = () => statuses.at(-1);
@@ -349,6 +352,31 @@ describe("接続の見張り", () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
 
     document.dispatchEvent(new Event("visibilitychange"));
+
+    expect(FakeWebSocket.latest.sent).toEqual([]);
+  });
+});
+
+describe("メッセージの送信", () => {
+  it("つながっている間は、送ったメッセージを JSON にして、そのまま送る", () => {
+    start();
+    FakeWebSocket.latest.open();
+
+    send({ type: "selecting", selecting: true });
+
+    expect(FakeWebSocket.latest.sent).toEqual([
+      JSON.stringify({ type: "selecting", selecting: true }),
+    ]);
+  });
+
+  it("つながる前と、切れている間は、送らずに捨てる（つなぎ直したあとの送り直しは、画面の役目）", () => {
+    start();
+    send({ type: "selecting", selecting: true });
+    expect(FakeWebSocket.latest.sent).toEqual([]);
+
+    FakeWebSocket.latest.open();
+    FakeWebSocket.latest.serverClose();
+    send({ type: "selecting", selecting: true });
 
     expect(FakeWebSocket.latest.sent).toEqual([]);
   });

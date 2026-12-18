@@ -13,6 +13,7 @@ import {
   parsePotSettings,
   potLimits,
 } from "../shared/pot-settings.ts";
+import { seasoningIds } from "../shared/seasoning.ts";
 import { parseUserName } from "../shared/user-name.ts";
 import { auth } from "./auth/auth.ts";
 import { cardBody, limitCardBody, readCardInput } from "./card-input.ts";
@@ -61,11 +62,13 @@ const limitPotActionRate = limitRate("POT_ACTION_LIMITER");
 
 const maxHandSize = potLimits.handSize.max;
 
-// 位置は 0 から持ち込み枚数の上限未満までの整数。本文は { position } だけなので、256バイトで足りる
-const limitDrawBody = bodyLimit({
+// 札を引く操作（{ position }）と味付けの投票（{ seasoning }）は、本文が1項目だけなので、256バイトで足りる
+const limitActionBody = bodyLimit({
   maxSize: 256,
   onError: (c) => c.json({ error: "Content Too Large" }, 413),
 });
+
+const voteBody = z.strictObject({ seasoning: z.enum(seasoningIds) });
 
 const drawBody = z.strictObject({
   position: z
@@ -140,6 +143,12 @@ async function readOpenBody(c: Context) {
 async function readDrawBody(c: Context) {
   const body = await c.req.json().catch(() => undefined);
   const shape = drawBody.safeParse(body);
+  return shape.success ? shape.data : undefined;
+}
+
+async function readVoteBody(c: Context) {
+  const body = await c.req.json().catch(() => undefined);
+  const shape = voteBody.safeParse(body);
   return shape.success ? shape.data : undefined;
 }
 
@@ -329,7 +338,7 @@ export const pots = new Hono()
   })
   // 引いた札の位置も中身も返さない（204）。引いた本人にも、どの手札を引いたかを知らせないため。
   // 409 の理由（引き済みと、引ける段階でないこと）を分けないのは、開始の 409 と同じ方針
-  .post("/:potId/draw", limitPotActionRate, limitDrawBody, async (c) => {
+  .post("/:potId/draw", limitPotActionRate, limitActionBody, async (c) => {
     const potId = c.req.param("potId");
     const pot = findPot(potId);
     if (!pot) {
@@ -349,6 +358,28 @@ export const pots = new Hono()
         return badRequest(c);
       case "notDrawing":
       case "alreadyDrawn":
+        return conflict(c);
+    }
+  })
+  // 票の中身は返さない（204）。409 の理由（投票済み、引き終わっていない、確定済み）を分けないのは、引く操作と同じ方針
+  .post("/:potId/seasoning-vote", limitPotActionRate, limitActionBody, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const body = await readVoteBody(c);
+    if (!body) {
+      return badRequest(c);
+    }
+    const result = await pot.vote(await getCredential(c, potId), body.seasoning);
+    switch (result) {
+      case "voted":
+        return c.body(null, 204);
+      case "notFound":
+        return notFound(c);
+      case "notVoting":
+      case "alreadyVoted":
         return conflict(c);
     }
   })

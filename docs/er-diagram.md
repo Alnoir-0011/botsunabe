@@ -81,6 +81,11 @@ erDiagram
     string seasoning "味付け（空を許す）"
     string status "状態"
   }
+  seasoning_vote["味付けの票（DO）"] {
+    id round_id FK "ラウンドID → ラウンド"
+    id member_id FK "参加者ID → 参加者"
+    string seasoning "投票した味付け"
+  }
   assignment["割り当て（DO）"] {
     id id
     id round_id FK "ラウンドID → ラウンド"
@@ -131,6 +136,8 @@ erDiagram
   pot ||--|{ round : "1 : 1〜5"
   round ||--|{ assignment : "1 : 2〜4"
   round ||--o| dish : "1 : 0..1"
+  round ||--o{ seasoning_vote : "1 : 0〜4"
+  member ||--o{ seasoning_vote : "1 : 0〜5"
   hand_card ||--o{ assignment : "1 : 0..*"
   member ||--o{ assignment : "引く人・引かれる人"
   user ||--o{ member_record : "1 : 0..*"

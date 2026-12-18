@@ -159,3 +159,21 @@ export const drawSlot = sqliteTable(
     check("draw_slot_position_not_negative", sql`${table.position} >= 0`),
   ],
 );
+
+// 票の中身は確定前に通信へ載せず、確定後も、誰がどれに投票したかは返さない（秘匿性のルール）。確定後も消さないのは、同率1位の候補を求め直すため
+export const seasoningVote = sqliteTable(
+  "seasoning_vote",
+  {
+    roundId: text("round_id")
+      .notNull()
+      .references(() => round.id, { onDelete: "cascade" }),
+    memberId: text("member_id")
+      .notNull()
+      .references(() => member.id, { onDelete: "cascade" }),
+    seasoning: text("seasoning", { enum: seasoningIds }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.roundId, table.memberId] }),
+    check("seasoning_vote_values", sql`${table.seasoning} in (${sqlList(seasoningIds)})`),
+  ],
+);

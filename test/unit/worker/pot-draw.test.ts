@@ -668,7 +668,7 @@ describe("離脱した人の分を、サーバーが代わりに引く", () => {
     expect((await draw(pot, pot.host, 0)).status).toBe(409);
   });
 
-  it("次のアラームは、まだ引かれていない離脱者の期限か、全員が引き終わったあとは削除の期限に置く", async () => {
+  it("次のアラームは、まだ引かれていない離脱者の期限に置く。引き終わったあとは、そこから90秒後に置く", async () => {
     const pot = await startedPot(3);
     const now = Date.now();
     await setOfflineSince(pot.potId, pot.host.nickname, now - absentAfterMs - 1000);
@@ -679,10 +679,14 @@ describe("離脱した人の分を、サーバーが代わりに引く", () => {
 
     expect(await alarmOf(pot.potId)).toBe(now - 1000 + absentAfterMs);
 
+    const beforeLastDraw = Date.now();
     await draw(pot, targetOf(pot, 1));
     await draw(pot, targetOf(pot, 2));
     await runDurableObjectAlarm(stubOf(pot.potId));
-    expect(await alarmOf(pot.potId)).toBe(await deleteAtOf(pot.potId));
+    // 全員が引き終わった時点から、離脱の時計を数え直すので、投票の段階の期限は、そこから90秒後になる
+    const alarm = (await alarmOf(pot.potId)) ?? 0;
+    expect(alarm).toBeGreaterThanOrEqual(beforeLastDraw + absentAfterMs);
+    expect(alarm).toBeLessThanOrEqual(Date.now() + absentAfterMs);
   });
 
   it("離脱判定で鳴ったアラームは、削除の期限が来ていなければ、鍋を削除しない", async () => {

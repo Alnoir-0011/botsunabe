@@ -12,7 +12,8 @@ import {
   type PotSettings,
   waitingTimeoutMinutes,
 } from "../shared/pot-settings.ts";
-import type { DrawProgress, PotProgress, PotView } from "../shared/pot-view.ts";
+import type { DrawProgress, PotProgress, PotView, SeasoningProgress } from "../shared/pot-view.ts";
+import { type SeasoningId, seasoningIds } from "../shared/seasoning.ts";
 import { pickDerangement } from "./pot/derangement.ts";
 import { selectDrawableHandIds } from "./pot/drawable-hands.ts";
 import { parseClientMessage } from "./pot/messages.ts";
@@ -20,6 +21,7 @@ import migrations from "./pot/migrations/migrations.js";
 import { randomInt } from "./pot/random.ts";
 import * as schema from "./pot/schema.ts";
 import { shuffle } from "./pot/shuffle.ts";
+import { leadingSeasonings, tallySeasoning } from "./pot/tally.ts";
 import { digestGuestToken, sameToken } from "./pot/tokens.ts";
 
 // 開始されない鍋を放置しないための期限。参加や操作では延ばさない
@@ -60,6 +62,8 @@ export type RemoveHandResult = "removed" | "notFound" | "started";
 
 export type DrawResult = "drawn" | "notFound" | "notDrawing" | "alreadyDrawn" | "badPosition";
 
+export type VoteResult = "voted" | "notFound" | "notVoting" | "alreadyVoted";
+
 export type StartResult = "started" | "notFound" | "forbidden" | "notReady" | "alreadyStarted";
 
 export type PotCredential = { userId?: string; guestToken?: string };
@@ -69,6 +73,7 @@ export const potUserIdHeader = "x-pot-user-id";
 export const potGuestTokenHeader = "x-pot-guest-token";
 
 type Member = typeof schema.member.$inferSelect;
+type Round = typeof schema.round.$inferSelect;
 
 // メモリに状態を持たず、休止から戻っても、印だけで SQLite から組み立て直せるようにする
 type Attachment = {
@@ -195,10 +200,16 @@ export class Pot extends DurableObject<Env> {
         if (!current) {
           throw new Error("開始した鍋にラウンドがありません");
         }
+        const draw = this.drawProgressOf(current.id, viewer);
+        const round = { number: current.number };
+        if (draw.drawnCount < draw.memberCount) {
+          return { stage: "draw", round, draw };
+        }
         return {
-          stage: "draw",
-          round: { number: current.number },
-          draw: this.drawProgressOf(current.id, viewer),
+          stage: "seasoning",
+          round,
+          draw,
+          seasoning: this.seasoningProgressOf(current, viewer),
         };
       }
       default: {
@@ -211,7 +222,12 @@ export class Pot extends DurableObject<Env> {
 
   private currentRound() {
     return this.db
-      .select({ id: schema.round.id, number: schema.round.number, status: schema.round.status })
+      .select({
+        id: schema.round.id,
+        number: schema.round.number,
+        status: schema.round.status,
+        seasoning: schema.round.seasoning,
+      })
       .from(schema.round)
       .orderBy(desc(schema.round.number))
       .get();
@@ -251,6 +267,50 @@ export class Pot extends DurableObject<Env> {
         seat,
         hasDrawn: drawnHandId !== null,
         isSelecting: drawnHandId === null && this.isSelectingMember(drawerId),
+      })),
+    };
+  }
+
+  // 確定後も票を残すのは、同率1位の候補を、保存せずに求め直すため。誰がどれに投票したかは、確定後も返さない
+  private seasoningProgressOf(
+    round: Pick<Round, "id" | "seasoning">,
+    viewer: Member,
+  ): SeasoningProgress {
+    const votes = this.db
+      .select({
+        memberId: schema.seasoningVote.memberId,
+        seasoning: schema.seasoningVote.seasoning,
+      })
+      .from(schema.seasoningVote)
+      .where(eq(schema.seasoningVote.roundId, round.id))
+      .all();
+    const votedIds = new Set(votes.map(({ memberId }) => memberId));
+    const members = this.db
+      .select({ id: schema.member.id, seat: schema.member.seat })
+      .from(schema.member)
+      .orderBy(schema.member.seat)
+      .all();
+    const decided = round.seasoning;
+    return {
+      votedCount: votes.length,
+      memberCount: members.length,
+      hasVoted: votedIds.has(viewer.id),
+      seats: members.map(({ id, seat }) => ({ seat, hasVoted: votedIds.has(id) })),
+      decided: decided === null ? null : this.decidedSeasoning(decided, votes),
+    };
+  }
+
+  private decidedSeasoning(
+    seasoning: SeasoningId,
+    votes: { seasoning: SeasoningId }[],
+  ): NonNullable<SeasoningProgress["decided"]> {
+    const leaders = leadingSeasonings(votes.map((vote) => vote.seasoning));
+    return {
+      seasoning,
+      lot: leaders.length > 1 ? { candidates: leaders } : null,
+      tally: seasoningIds.map((id) => ({
+        seasoning: id,
+        votes: votes.filter((vote) => vote.seasoning === id).length,
       })),
     };
   }
@@ -622,14 +682,189 @@ export class Pot extends DurableObject<Env> {
         .set({ drawnHandId: slot.handId })
         .where(and(eq(schema.assignment.id, mine.id), isNull(schema.assignment.drawnHandId)))
         .run();
+      if (this.allDrawn(round.id)) {
+        this.startVotingGrace(Date.now());
+      }
       return "drawn";
     });
     if (result === "drawn") {
       // 引いた人の選択中を下ろしてから配信するのは、配信された状態に「引き終わったのに選択中」が残らないため
       this.clearSelecting(member.id);
       this.broadcast();
+      await this.scheduleAlarmQuietly();
     }
     return result;
+  }
+
+  // 投票済みの確認を引き済みの確認より先にするのは、二重クリックの再送が、確定後でも「投票済み」の 409 になるため
+  async vote(credential: PotCredential, seasoning: SeasoningId): Promise<VoteResult> {
+    const member = await this.findMember(credential);
+    if (!member) {
+      return "notFound";
+    }
+    const result = this.ctx.storage.transactionSync((): VoteResult => {
+      const pot = this.db.select().from(schema.pot).get();
+      if (!pot) {
+        return "notFound";
+      }
+      const round = this.currentRound();
+      if (pot.status !== "playing" || !round || round.status !== "drawing") {
+        return "notVoting";
+      }
+      const alreadyVoted = this.db
+        .select({ memberId: schema.seasoningVote.memberId })
+        .from(schema.seasoningVote)
+        .where(
+          and(
+            eq(schema.seasoningVote.roundId, round.id),
+            eq(schema.seasoningVote.memberId, member.id),
+          ),
+        )
+        .get();
+      if (alreadyVoted) {
+        return "alreadyVoted";
+      }
+      if (round.seasoning !== null || !this.allDrawn(round.id)) {
+        return "notVoting";
+      }
+      this.db
+        .insert(schema.seasoningVote)
+        .values({ roundId: round.id, memberId: member.id, seasoning })
+        .run();
+      this.settleSeasoning(round, Date.now());
+      return "voted";
+    });
+    if (result === "voted") {
+      this.broadcast();
+      await this.scheduleAlarmQuietly();
+    }
+    return result;
+  }
+
+  private allDrawn(roundId: string): boolean {
+    return (
+      this.db
+        .select({ value: count() })
+        .from(schema.assignment)
+        .where(and(eq(schema.assignment.roundId, roundId), isNull(schema.assignment.drawnHandId)))
+        .get()?.value === 0
+    );
+  }
+
+  // 離脱の印から90秒たち、かつ接続が戻っていない人。印だけで判定しないのは、印は新しい接続でしか消えず、
+  // 同じ接続のまま ping が再開した人（裏のタブから戻った人）を、抜けた人として扱ってしまうため
+  private isAbsent(memberId: string, offlineSince: number | null, now: number): boolean {
+    return (
+      offlineSince !== null && offlineSince + absentAfterMs <= now && !this.hasLiveSocket(memberId)
+    );
+  }
+
+  // 最後の1人が引き終わった時点から、離脱の時計を数え直す。
+  // 引く段階の離脱の印を引き継ぐと、投票の段階の始まりと同時に除かれ、1票だけで確定してしまうため
+  private startVotingGrace(now: number): void {
+    const marked = this.db
+      .select({ id: schema.member.id })
+      .from(schema.member)
+      .where(isNotNull(schema.member.offlineSince))
+      .all();
+    for (const { id } of marked) {
+      this.db
+        .update(schema.member)
+        .set({ offlineSince: this.hasLiveSocket(id) ? null : now })
+        .where(eq(schema.member.id, id))
+        .run();
+    }
+  }
+
+  // 投票待ちの人が0で、1票以上あるときに確定する。transactionSync の中で呼ぶこと。
+  // 0票で確定しないのは、全員が除かれた状態で確定すると、戻った人が投票できなくなるため
+  private settleSeasoning(round: Pick<Round, "id" | "seasoning">, now: number): boolean {
+    if (round.seasoning !== null) {
+      return false;
+    }
+    const votes = this.db
+      .select({
+        memberId: schema.seasoningVote.memberId,
+        seasoning: schema.seasoningVote.seasoning,
+      })
+      .from(schema.seasoningVote)
+      .where(eq(schema.seasoningVote.roundId, round.id))
+      .all();
+    const voted = new Set(votes.map(({ memberId }) => memberId));
+    const notVoted = this.db
+      .select({ id: schema.member.id, offlineSince: schema.member.offlineSince })
+      .from(schema.member)
+      .all()
+      .filter(({ id }) => !voted.has(id));
+    for (const { id, offlineSince } of notVoted) {
+      // 印を消すのは、残すと、過ぎた期限でアラームが即座に鳴り続けるため
+      if (offlineSince !== null && offlineSince + absentAfterMs <= now && this.hasLiveSocket(id)) {
+        this.db
+          .update(schema.member)
+          .set({ offlineSince: null })
+          .where(eq(schema.member.id, id))
+          .run();
+      }
+    }
+    if (votes.length === 0) {
+      return false;
+    }
+    if (notVoted.some(({ id, offlineSince }) => !this.isAbsent(id, offlineSince, now))) {
+      return false;
+    }
+    const seasoning = tallySeasoning(
+      votes.map((vote) => vote.seasoning),
+      randomInt,
+    );
+    this.db
+      .update(schema.round)
+      .set({ seasoning })
+      .where(and(eq(schema.round.id, round.id), isNull(schema.round.seasoning)))
+      .run();
+    return true;
+  }
+
+  // 抜けた人が投票待ちのまま残ると、全員が投票するまで確定できないため、アラームでも確かめる
+  private settleSeasoningForAbsentMembers(now: number): boolean {
+    return this.ctx.storage.transactionSync(() => {
+      const pot = this.db.select().from(schema.pot).get();
+      const round = this.currentRound();
+      if (pot?.status !== "playing" || !round || round.status !== "drawing") {
+        return false;
+      }
+      return this.allDrawn(round.id) && this.settleSeasoning(round, now);
+    });
+  }
+
+  // 除かれた人を投票待ちに数えないのは、その人の過ぎた期限にアラームを置くと、鳴り続けるため。
+  // 引く段階では、期限を過ぎた人の分をアラームが引くので、除かない
+  private waitingMembers(roundId: string): { memberId: string; offlineSince: number | null }[] {
+    const undrawn = this.db
+      .select({ memberId: schema.member.id, offlineSince: schema.member.offlineSince })
+      .from(schema.assignment)
+      .innerJoin(schema.member, eq(schema.member.id, schema.assignment.drawerId))
+      .where(and(eq(schema.assignment.roundId, roundId), isNull(schema.assignment.drawnHandId)))
+      .all();
+    if (undrawn.length > 0) {
+      return undrawn;
+    }
+    const voted = new Set(
+      this.db
+        .select({ memberId: schema.seasoningVote.memberId })
+        .from(schema.seasoningVote)
+        .where(eq(schema.seasoningVote.roundId, roundId))
+        .all()
+        .map(({ memberId }) => memberId),
+    );
+    const now = Date.now();
+    return this.db
+      .select({ memberId: schema.member.id, offlineSince: schema.member.offlineSince })
+      .from(schema.member)
+      .all()
+      .filter(
+        ({ memberId, offlineSince }) =>
+          !voted.has(memberId) && !this.isAbsent(memberId, offlineSince, now),
+      );
   }
 
   private isSelectingSocket(ws: WebSocket): boolean {
@@ -719,21 +954,12 @@ export class Pot extends DurableObject<Env> {
   // 閉じの通知が来ないまま、生存確認が途絶えた接続だけの人にも、離脱の印を付ける。通知だけに頼ると、黙って落ちた接続の人の分が引かれない
   private markStaleMembersOffline(now: number): boolean {
     const round = this.currentRound();
-    if (round?.status !== "drawing") {
+    if (round?.status !== "drawing" || round.seasoning !== null) {
       return false;
     }
-    const waiting = this.db
-      .select({ memberId: schema.member.id })
-      .from(schema.assignment)
-      .innerJoin(schema.member, eq(schema.member.id, schema.assignment.drawerId))
-      .where(
-        and(
-          eq(schema.assignment.roundId, round.id),
-          isNull(schema.assignment.drawnHandId),
-          isNull(schema.member.offlineSince),
-        ),
-      )
-      .all();
+    const waiting = this.waitingMembers(round.id).filter(
+      ({ offlineSince }) => offlineSince === null,
+    );
     let marked = false;
     for (const { memberId } of waiting) {
       if (!this.hasLiveSocket(memberId)) {
@@ -809,6 +1035,9 @@ export class Pot extends DurableObject<Env> {
           .run();
         drew = true;
       }
+      if (drew && this.allDrawn(round.id)) {
+        this.startVotingGrace(now);
+      }
       return drew;
     });
   }
@@ -816,19 +1045,19 @@ export class Pot extends DurableObject<Env> {
   // 置けるアラームは1つなので、削除の期限と、次の離脱判定の期限の早いほうに置く
   private nextAlarmAt(pot: typeof schema.pot.$inferSelect): number {
     const round = this.currentRound();
-    if (pot.status !== "playing" || !round || round.status !== "drawing") {
+    if (
+      pot.status !== "playing" ||
+      !round ||
+      round.status !== "drawing" ||
+      round.seasoning !== null
+    ) {
       return pot.deleteAt;
     }
-    const undrawn = this.db
-      .select({ memberId: schema.member.id, offlineSince: schema.member.offlineSince })
-      .from(schema.assignment)
-      .innerJoin(schema.member, eq(schema.member.id, schema.assignment.drawerId))
-      .where(and(eq(schema.assignment.roundId, round.id), isNull(schema.assignment.drawnHandId)))
-      .all();
+    const waiting = this.waitingMembers(round.id);
     const now = Date.now();
     return Math.min(
       pot.deleteAt,
-      ...undrawn.flatMap(({ memberId, offlineSince }) => {
+      ...waiting.flatMap(({ memberId, offlineSince }) => {
         if (offlineSince !== null) {
           return [offlineSince + absentAfterMs];
         }
@@ -843,6 +1072,16 @@ export class Pot extends DurableObject<Env> {
           : [Math.max(Math.max(...lastSeen) + staleAfterMs, now + 1000)];
       }),
     );
+  }
+
+  // 失敗を呼び出し元へ返さないのは、書き込みは確定済みで、500 を返すと、再送が 409 になり、画面が選び直しを促すため。
+  // 張り直せなかったアラームは、すでに置いてあるアラームが鳴ったときに、alarm() が張り直す
+  private async scheduleAlarmQuietly(): Promise<void> {
+    try {
+      await this.scheduleAlarm();
+    } catch (error) {
+      console.error("scheduleAlarm failed", error instanceof Error ? error.name : "unknown");
+    }
   }
 
   // 書き込みの直後に await を挟まず setAlarm を呼ぶため、この関数は await の前に setAlarm へ届くように保つ（open() と同じ理由）
@@ -1080,7 +1319,9 @@ export class Pot extends DurableObject<Env> {
         // finally で張り直すのは、引く処理が失敗しても、削除の期限のアラームを残すため
         try {
           const marked = this.markStaleMembersOffline(now);
-          changed = this.drawForAbsentMembers(now) || marked;
+          const drew = this.drawForAbsentMembers(now);
+          const settled = this.settleSeasoningForAbsentMembers(now);
+          changed = drew || marked || settled;
         } finally {
           await this.scheduleAlarm();
         }

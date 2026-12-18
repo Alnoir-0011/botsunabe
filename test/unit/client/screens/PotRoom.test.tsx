@@ -53,6 +53,16 @@ describe("potRoomStage", () => {
       }),
       stage: "draw",
     },
+    {
+      name: "全員が引き終わって、味付けを投票する",
+      potView: view({
+        stage: "seasoning",
+        round: { number: 1 },
+        draw: { drawnCount: 2, memberCount: 2, hasDrawn: true, slotCount: 0, seats: [] },
+        seasoning: { votedCount: 0, memberCount: 2, hasVoted: false, seats: [], decided: null },
+      }),
+      stage: "draw",
+    },
   ])("$name のときは、$stage の段階にする", ({ potView, stage }) => {
     expect(potRoomStage(potView)).toBe(stage);
   });

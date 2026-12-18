@@ -188,14 +188,6 @@ describe("S-05 札を引く（裏向きの札）", () => {
     expect(screen.getByText("引きました。ほかの人を待っています。")).toBeInTheDocument();
   });
 
-  it("全員が引き終わったら、そのことを伝える", () => {
-    renderWithPotConnection(<DrawScreen />, {
-      view: drawing({ hasDrawn: true, slotCount: 0, drawnCount: 2, memberCount: 2 }),
-    });
-
-    expect(screen.getByText("全員が引き終わりました。")).toBeInTheDocument();
-  });
-
   it("押せる札と「この札を引く」には、押せるボタンのカーソルを出す。押せない間は出さない", () => {
     renderWithPotConnection(<DrawScreen />, { view: drawing({ slotCount: 2 }) });
 

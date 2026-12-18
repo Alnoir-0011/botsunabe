@@ -49,11 +49,22 @@ const seasoningProgress = (decided: DecidedSeasoning | null) => ({
 
 const voting: MemberView = { ...base, stage: "seasoning", seasoning: seasoningProgress(null) };
 
-const simmering = (decided: DecidedSeasoning, burnt = false): MemberView => ({
+const simmering = (decided: DecidedSeasoning, burnt = false, resimmered = false): MemberView => ({
   ...base,
   stage: "simmer",
   seasoning: { ...seasoningProgress(decided), decided },
-  simmer: { burnt },
+  simmer: { burnt, resimmered },
+});
+
+const simmeringHost = (
+  decided: DecidedSeasoning,
+  burnt: boolean,
+  resimmered: boolean,
+): HostView => ({
+  ...simmering(decided, burnt, resimmered),
+  role: "host",
+  drawnCards: "keep",
+  inviteToken: "invite-token_1",
 });
 
 const revealFields = (decided: DecidedSeasoning) => ({
@@ -114,7 +125,7 @@ describe("煮込み中の画面（S-06）", () => {
     renderWithPotConnection(<DrawScreen />, { view: simmering(kidsWon) });
 
     expect(screen.getByRole("status")).toHaveTextContent("煮込み中");
-    expect(screen.getByText("出汁：子ども向け")).toBeInTheDocument();
+    expect(screen.getByText("味付け：子ども向け")).toBeInTheDocument();
     expect(screen.getByText("ラウンド 2 / 3")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "煮込み・実食" })).toBeInTheDocument();
   });
@@ -146,6 +157,90 @@ describe("煮込み中の画面（S-06）", () => {
     view.rerender(<DrawScreen />, { view: simmering(kidsWon) });
 
     expect(screen.getByRole("status")).toHaveTextContent("煮込み中");
+  });
+});
+
+describe("焦げと煮込み直し（S-06）", () => {
+  const resimmerButton = () => screen.queryByRole("button", { name: "煮込み直す" });
+
+  it("焦げの1回目は、奉行にだけ「煮込み直す」を出す。奉行以外には、待つ案内を出す", () => {
+    const host = renderWithPotConnection(<DrawScreen />, {
+      view: simmeringHost(kidsWon, true, false),
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("うまく煮込めませんでした");
+    expect(resimmerButton()).toBeEnabled();
+    expect(screen.getByText("煮込み直せるのは、1ラウンドに1回だけです。")).toBeInTheDocument();
+
+    host.unmount();
+    renderWithPotConnection(<DrawScreen />, { view: simmering(kidsWon, true, false) });
+    expect(resimmerButton()).not.toBeInTheDocument();
+    expect(screen.getByText("奉行が煮込み直すのを待っています。")).toBeInTheDocument();
+  });
+
+  it("「煮込み直す」を押すと、鍋の煮込み直しの API を呼ぶ", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithPotConnection(<DrawScreen />, { view: simmeringHost(kidsWon, true, false) });
+
+    fireEvent.click(screen.getByRole("button", { name: "煮込み直す" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/pots/pot-1/resimmer");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "POST" });
+  });
+
+  it("素早く2回押しても、送るのは1回だけで、送っている間は押せない", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithPotConnection(<DrawScreen />, { view: simmeringHost(kidsWon, true, false) });
+    const button = screen.getByRole("button", { name: "煮込み直す" });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(button).toBeDisabled();
+  });
+
+  it.each([
+    [403, "煮込み直せるのは奉行だけです。"],
+    [409, "すでに煮込み直したか、いまは煮込み直せません。"],
+    [500, "うまくいきませんでした。もう一度お試しください。"],
+  ])("%i で失敗したら、ボタンの上に伝え、押し直せる", async (status, message) => {
+    vi.stubGlobal("fetch", async () => new Response("{}", { status }));
+    renderWithPotConnection(<DrawScreen />, { view: simmeringHost(kidsWon, true, false) });
+
+    fireEvent.click(screen.getByRole("button", { name: "煮込み直す" }));
+
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "煮込み直す" })).toBeEnabled();
+  });
+
+  it("煮込み直している間は、「煮込み直し中」を出し、煮込み直すボタンは出さない", () => {
+    renderWithPotConnection(<DrawScreen />, { view: simmeringHost(kidsWon, false, true) });
+
+    expect(screen.getByRole("status")).toHaveTextContent("煮込み直し中");
+    expect(resimmerButton()).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("煮込み直しでも焦げたら、一品なしで進むことを伝え、煮込み直すボタンは出さない", () => {
+    const host = renderWithPotConnection(<DrawScreen />, {
+      view: simmeringHost(kidsWon, true, true),
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("煮込み直しても、うまく煮込めませんでした");
+    expect(screen.getByText("このラウンドは、一品なしで進みます。")).toBeInTheDocument();
+    expect(resimmerButton()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "次のラウンドへ" })).toBeDisabled();
+
+    host.unmount();
+    renderWithPotConnection(<DrawScreen />, { view: simmering(kidsWon, true, true) });
+    expect(screen.getByText("このラウンドは、一品なしで進みます。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "次のラウンドへ" })).not.toBeInTheDocument();
   });
 });
 
@@ -217,7 +312,7 @@ describe("実食の画面（S-06）", () => {
     expect(dish).toHaveTextContent("予定時間を過ぎると暗くなる。");
     expect(dish).toHaveTextContent("機能C");
     expect(dish).toHaveTextContent("偉い人から暗くなる");
-    expect(screen.getByText("出汁：子ども向け")).toBeInTheDocument();
+    expect(screen.getByText("味付け：子ども向け")).toBeInTheDocument();
     expect(screen.getByText("ラウンド 2 / 3")).toBeInTheDocument();
     expect(screen.queryByText("煮込み中…")).not.toBeInTheDocument();
   });

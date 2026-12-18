@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { PotView } from "../../shared/pot-view.ts";
-import { FixedActionBar } from "../components/FixedActionBar.tsx";
+import { NextRoundBar } from "../components/NextRoundBar.tsx";
 import { RoundHeader } from "../components/RoundHeader.tsx";
 import { usePotConnection } from "../lib/PotConnectionContext.ts";
 import { fetchUsedCard } from "../lib/potsApi.ts";
@@ -72,19 +72,7 @@ export function RevealScreen({ view }: { view: RevealView }) {
         <p className="mt-1">{dish.yamiPoint}</p>
       </section>
       <UsedCard round={round.number} />
-      <div className="h-32" aria-hidden="true" />
-      {role === "host" && (
-        <FixedActionBar>
-          <p className="mb-2 text-sm text-ink/70">奉行にだけ表示</p>
-          <button
-            type="button"
-            disabled
-            className="w-full rounded-2xl bg-accent py-4 text-xl font-bold text-accent-ink disabled:opacity-50"
-          >
-            次のラウンドへ
-          </button>
-        </FixedActionBar>
-      )}
+      {role === "host" && <NextRoundBar />}
     </>
   );
 }

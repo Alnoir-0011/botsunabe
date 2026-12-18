@@ -62,8 +62,8 @@ async function drawnPot(page: Page, browser: Browser) {
   return guest;
 }
 
-// 決まった味付けは、煮込み中の画面（S-06）の「出汁：…」に出る
-const decidedSeasoning = (page: Page) => page.getByText(/^出汁：/);
+// 決まった味付けは、煮込み中の画面（S-06）の「味付け：…」に出る
+const decidedSeasoning = (page: Page) => page.getByText(/^味付け：/);
 
 const openAiStubUrl = `http://localhost:${E2E_OPENAI_STUB_PORT}/__calls`;
 
@@ -103,7 +103,7 @@ test.describe("味付けの投票", () => {
     await vote(guest.page, "子ども向け");
 
     for (const screen of [page, guest.page]) {
-      await expect(decidedSeasoning(screen)).toHaveText("出汁：子ども向け");
+      await expect(decidedSeasoning(screen)).toHaveText("味付け：子ども向け");
       await expect(screen.getByRole("status")).toHaveText("煮込み中…");
       await expect(screen.getByTestId("roulette-wheel")).toHaveCount(0);
       await expect(screen.getByText(/ルーレットで決まりました/)).toHaveCount(0);
@@ -161,7 +161,7 @@ test.describe("味付けの投票", () => {
       await expect(screen.getByTestId("roulette-wheel")).toHaveCount(0);
     }
     const result = await decidedSeasoning(page).textContent();
-    expect(["出汁：クソアプリ", "出汁：ツール"]).toContain(result);
+    expect(["味付け：クソアプリ", "味付け：ツール"]).toContain(result);
     await expect(decidedSeasoning(guest.page)).toHaveText(result ?? "");
 
     await page.reload();

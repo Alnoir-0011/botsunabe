@@ -31,8 +31,8 @@ import {
   type GeneratedDish,
   generateDish,
   maxSimmerAttempts,
+  regenerateDishSafely,
   SimmerFailure,
-  simmerRetryDelayMs,
   simmerUnexpectedErrorDelayMs,
 } from "./pot/simmer.ts";
 import type { SimmerCard } from "./pot/simmer-prompt.ts";
@@ -84,6 +84,8 @@ export type UsedCardResult =
   | { result: "notFound" }
   | { result: "notRevealed" };
 
+export type ResimmerResult = "started" | "notFound" | "forbidden" | "notResimmerable";
+
 export type StartResult = "started" | "notFound" | "forbidden" | "notReady" | "alreadyStarted";
 
 export type PotCredential = { userId?: string; guestToken?: string };
@@ -119,9 +121,8 @@ export class Pot extends DurableObject<Env> {
   private readonly db: DrizzleSqliteDODatabase<typeof schema>;
   // メモリに持つのは、休止で消えても、間引きが一度緩むだけで済むため
   private readonly selectingStartedAt = new Map<string, number>();
-  // メモリに持つのは、休止で消えても、待ちが短くなるだけで、試行の上限は保存した回数が守るため
+  // 試行を数える前後の保存が失敗したあとの待ち。メモリに持つのは、休止で消えても、待ちが短くなるだけで、試行の上限は保存した回数が守るため
   private simmerNotBefore = 0;
-  private readonly simmerRetryDelayMs: number = simmerRetryDelayMs;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -259,7 +260,10 @@ export class Pot extends DurableObject<Env> {
               round,
               draw,
               seasoning: decided,
-              simmer: { burnt: current.status === "burnt" },
+              simmer: {
+                burnt: current.status === "burnt",
+                resimmered: current.simmerRuns >= schema.resimmerRun,
+              },
             };
           }
           default: {
@@ -284,6 +288,7 @@ export class Pot extends DurableObject<Env> {
         number: schema.round.number,
         status: schema.round.status,
         seasoning: schema.round.seasoning,
+        simmerRuns: schema.round.simmerRuns,
       })
       .from(schema.round)
       .orderBy(desc(schema.round.number))
@@ -753,6 +758,45 @@ export class Pot extends DurableObject<Env> {
     return result;
   }
 
+  // 奉行かどうかを先に見るのは、開始と同じく、奉行以外に、ラウンドの状態を知らせないため。
+  // 焦げていない、煮込み直し済み、開始前の理由を分けないのは、引く操作と同じ方針。
+  // 煮込み直しに別の上限を持たず、試行の回数を戻して同じ処理を通すのは、takeSimmerAttempt の判定を増やさないため。
+  // 1ラウンドの OpenAI の呼び出しは、最大2回（最初の煮込みと煮込み直し）になる
+  async resimmer(credential: PotCredential): Promise<ResimmerResult> {
+    const member = await this.findMember(credential);
+    if (!member) {
+      return "notFound";
+    }
+    if (!member.isHost) {
+      return "forbidden";
+    }
+    const result = this.ctx.storage.transactionSync((): ResimmerResult => {
+      const pot = this.db.select().from(schema.pot).get();
+      const round = this.currentRound();
+      if (pot?.status !== "playing" || !round) {
+        return "notResimmerable";
+      }
+      const updated = this.db
+        .update(schema.round)
+        .set({ status: "simmering", simmerAttempts: 0, simmerRuns: schema.resimmerRun })
+        .where(
+          and(
+            eq(schema.round.id, round.id),
+            eq(schema.round.status, "burnt"),
+            eq(schema.round.simmerRuns, schema.firstSimmerRun),
+          ),
+        )
+        .returning({ id: schema.round.id })
+        .all();
+      return updated.length > 0 ? "started" : "notResimmerable";
+    });
+    if (result === "started") {
+      this.broadcast();
+      await this.scheduleAlarmQuietly();
+    }
+    return result;
+  }
+
   // 投票済みの確認を引き済みの確認より先にするのは、確定前の二重クリックの再送が、「投票済み」の 409 になるため。
   // 確定のあとは round.status が simmering になるので、再送は「投票できない」の 409 になる
   async vote(credential: PotCredential, seasoning: SeasoningId): Promise<VoteResult> {
@@ -1105,7 +1149,7 @@ export class Pot extends DurableObject<Env> {
   private nextAlarmAt(pot: typeof schema.pot.$inferSelect): number {
     const round = this.currentRound();
     // 煮込みの待ちは、すぐ鳴らす。投票の HTTP リクエストの中で OpenAI を待たず、アラームの中で呼ぶため。
-    // simmerNotBefore までは待つのは、失敗の直後に、ほかの経路の張り直しが、アラームを今に戻さないため
+    // simmerNotBefore までは待つのは、保存に失敗した直後に、ほかの経路の張り直しが、アラームを今に戻さないため
     if (pot.status === "playing" && this.hasPendingSimmer()) {
       return Math.max(Date.now(), this.simmerNotBefore);
     }
@@ -1247,7 +1291,24 @@ export class Pot extends DurableObject<Env> {
       connectedAt: Date.now(),
     } satisfies Attachment);
     this.sendState(server);
+    await this.recoverSimmerAlarm();
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // つなぎ直しで張り直すのは、煮込み直しや投票でアラームを張れなかったとき、焦げの間に置いた削除の期限（最大24時間後）のアラームしか残らず、煮込みが始まらないため。
+  // 回復の手段を接続にするのは、画面が、配信が届かないときにつなぎ直す（useRetryWhenStuck）ため
+  private async recoverSimmerAlarm(): Promise<void> {
+    if (!this.hasPendingSimmer()) {
+      return;
+    }
+    const pot = this.db.select().from(schema.pot).get();
+    if (pot?.status !== "playing") {
+      return;
+    }
+    const alarmAt = await this.ctx.storage.getAlarm();
+    if (alarmAt === null || alarmAt > this.nextAlarmAt(pot)) {
+      await this.scheduleAlarmQuietly();
+    }
   }
 
   private closeOldestSocketIfFull(memberId: string): void {
@@ -1515,17 +1576,30 @@ export class Pot extends DurableObject<Env> {
     console.error("simmer failed", error instanceof SimmerFailure ? error.kind : "unknown");
   }
 
-  private hasSimmerAttemptsLeft(roundId: string): boolean {
-    const round = this.db
-      .select({ attempts: schema.round.simmerAttempts })
-      .from(schema.round)
-      .where(eq(schema.round.id, roundId))
-      .get();
-    return round !== undefined && round.attempts < maxSimmerAttempts;
+  // 一品が Moderation に引っかかったときだけ、別のプロンプトで1回送り直す。引っかかった理由は、同じプロンプトでは変わらないため。
+  // ほかの失敗を再試行しないのは、一時的な障害などで、再試行するかを奉行の判断（煮込み直し）にして、呼び出しを抑えるため。
+  // 送り直しの前に試行を数えるので、DO が再起動してアラームが再実行されても、上限（maxSimmerAttempts）を超えない
+  private async generateWithModerationRetry(
+    roundId: string,
+    seasoning: SeasoningId,
+  ): Promise<GeneratedDish> {
+    const cards = this.drawnCardsOf(roundId);
+    try {
+      return await generateDish(this.env, seasoning, cards);
+    } catch (error) {
+      if (
+        !(error instanceof SimmerFailure) ||
+        error.kind !== "flagged" ||
+        !this.takeSimmerAttempt(roundId)
+      ) {
+        throw error;
+      }
+      this.logSimmerFailure(error);
+      return regenerateDishSafely(this.env, seasoning, cards);
+    }
   }
 
-  // 1回のアラームで送るのは1回だけで、失敗したら間を空けて次のアラームで試す。
-  // 続けて3回送ると、OpenAI の一時的な障害（429、5xx）の間に3回とも使い切り、数秒で焦げになるため。
+  // 失敗したら、その場で焦げにする。
   // 配信を最後にするのは、アラームを張り直せなくても、一品ができたことを全員の画面に届けるため
   private async runSimmer(): Promise<void> {
     let changed = false;
@@ -1540,22 +1614,13 @@ export class Pot extends DurableObject<Env> {
         return;
       }
       try {
-        const generated = await generateDish(
-          this.env,
-          round.seasoning,
-          this.drawnCardsOf(round.id),
-        );
+        const generated = await this.generateWithModerationRetry(round.id, round.seasoning);
         this.saveDishAndReveal(round.id, generated);
         changed = true;
       } catch (error) {
         this.logSimmerFailure(error);
-        const retryable = !(error instanceof SimmerFailure) || error.retryable;
-        if (retryable && this.hasSimmerAttemptsLeft(round.id)) {
-          this.simmerNotBefore = Date.now() + this.simmerRetryDelayMs;
-        } else {
-          this.burn(round.id);
-          changed = true;
-        }
+        this.burn(round.id);
+        changed = true;
       }
     } catch (error) {
       // ここへ来るのは、試行を数える前後の保存の失敗。待たずに張り直すと、アラームが続けて鳴り、削除の期限まで DO が起き続けるため
@@ -1583,7 +1648,7 @@ export class Pot extends DurableObject<Env> {
     // 離脱判定で鳴ったときも、ここを通り、削除の期限か次の離脱判定の期限に置き直す
     if (now < pot.deleteAt) {
       if (pot.status === "playing" && this.hasPendingSimmer()) {
-        // 待ちの途中で鳴ったときに送らないのは、アラームの再試行が、失敗の直後に次の試行を送らないため
+        // 待ちの途中で鳴ったときに送らないのは、保存に失敗した直後に、アラームの再試行が、続けて鳴らないため
         if (now >= this.simmerNotBefore) {
           await this.runSimmer();
         } else {

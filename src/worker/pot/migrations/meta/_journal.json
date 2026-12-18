@@ -36,6 +36,13 @@
       "when": 1797576525122,
       "tag": "0004_fresh_mojo",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797578020319,
+      "tag": "0005_absent_lockjaw",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 import { type Browser, expect, type Page } from "@playwright/test";
+import { E2E_OPENAI_STUB_PORT } from "../../scripts/e2e-openai-stub.ts";
 import { test, uniqueIp } from "./support/test.ts";
 
 test.use({ viewport: { width: 360, height: 640 } });
@@ -61,9 +62,10 @@ async function drawnPot(page: Page, browser: Browser) {
   return guest;
 }
 
-// 決まった味付け。投票結果の行にも同じ名前が出るので、見出しの次の段落で特定する
-const decidedSeasoning = (page: Page) =>
-  page.getByText("味付けが決まりました").locator("xpath=following-sibling::p[1]");
+// 決まった味付けは、煮込み中の画面（S-06）の「出汁：…」に出る
+const decidedSeasoning = (page: Page) => page.getByText(/^出汁：/);
+
+const openAiStubUrl = `http://localhost:${E2E_OPENAI_STUB_PORT}/__calls`;
 
 async function vote(page: Page, seasoning: string) {
   await page.getByRole("button", { name: seasoning, exact: true }).click();
@@ -90,9 +92,10 @@ test.describe("味付けの投票", () => {
     await guest.context.close();
   });
 
-  test("同じ味付けに投票すると、ルーレットなしで、その味付けに決まる", async ({
+  test("同じ味付けに投票すると、ルーレットなしで、その味付けに決まり、全員が煮込み中になる", async ({
     page,
     browser,
+    request,
   }) => {
     const guest = await drawnPot(page, browser);
 
@@ -100,14 +103,35 @@ test.describe("味付けの投票", () => {
     await vote(guest.page, "子ども向け");
 
     for (const screen of [page, guest.page]) {
-      await expect(screen.getByText("味付けが決まりました")).toBeVisible();
-      await expect(decidedSeasoning(screen)).toHaveText("子ども向け");
-      await expect(screen.getByRole("list", { name: "投票結果" })).toContainText(
-        "子ども向け決定2票",
-      );
+      await expect(decidedSeasoning(screen)).toHaveText("出汁：子ども向け");
+      await expect(screen.getByRole("status")).toHaveText("煮込み中…");
       await expect(screen.getByTestId("roulette-wheel")).toHaveCount(0);
       await expect(screen.getByText(/ルーレットで決まりました/)).toHaveCount(0);
     }
+    // Worker が、OpenAI の代わりのスタブを呼び、生成と Moderation まで進んだことを確かめる
+    await expect
+      .poll(async () => (await (await request.get(openAiStubUrl)).json()).moderations, {
+        timeout: 15_000,
+      })
+      .toBeGreaterThan(0);
+    // 一品ができると、全員が実食になる。割り当ては出ず、使われた札は持ち主本人の画面にだけ、自分の札が出る
+    for (const screen of [page, guest.page]) {
+      const dish = screen.getByRole("region", { name: "今回の一品" });
+      await expect(dish).toContainText("寝落ち会議室", { timeout: 10_000 });
+      await expect(dish).toContainText("一番偉い人の画面から先に暗くなる");
+      await expect(screen.getByText("煮込み上がりました")).toBeVisible();
+      await expect(screen.getByText("煮込み中…")).toHaveCount(0);
+      await expect(screen.getByText(/割り当て/)).toHaveCount(0);
+      await expect(screen.getByText("札1の使い方")).toHaveCount(0);
+    }
+    await expect(page.getByRole("button", { name: "次のラウンドへ" })).toBeDisabled();
+    await expect(guest.page.getByRole("button", { name: "次のラウンドへ" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "使われたあなたの札" })).toContainText(
+      "奉行の札",
+    );
+    await expect(guest.page.getByRole("region", { name: "使われたあなたの札" })).toContainText(
+      "花子の札",
+    );
     await guest.context.close();
   });
 
@@ -133,19 +157,16 @@ test.describe("味付けの投票", () => {
       await expect(screen.getByText("ルーレットで決めています…")).toBeVisible();
     }
     for (const screen of [page, guest.page]) {
-      await expect(screen.getByText("味付けが決まりました")).toBeVisible({ timeout: 10_000 });
-      await expect(screen.getByText("同率1位だったため、ルーレットで決まりました")).toBeVisible();
+      await expect(decidedSeasoning(screen)).toBeVisible({ timeout: 10_000 });
       await expect(screen.getByTestId("roulette-wheel")).toHaveCount(0);
     }
     const result = await decidedSeasoning(page).textContent();
-    expect(["クソアプリ", "ツール"]).toContain(result);
+    expect(["出汁：クソアプリ", "出汁：ツール"]).toContain(result);
     await expect(decidedSeasoning(guest.page)).toHaveText(result ?? "");
 
     await page.reload();
 
-    await expect(page.getByText("味付けが決まりました")).toBeVisible();
-    await expect(page.getByText("同率1位だったため、ルーレットで決まりました")).toBeVisible();
-    await expect(page.getByRole("list", { name: "投票結果" })).toContainText(`${result}決定1票`);
+    await expect(decidedSeasoning(page)).toHaveText(result ?? "");
     await expect(page.getByTestId("roulette-wheel")).toHaveCount(0);
     await guest.context.close();
   });

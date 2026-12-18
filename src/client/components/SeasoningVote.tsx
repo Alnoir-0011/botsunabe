@@ -156,7 +156,14 @@ function TallyBeforeRoulette({
 }
 
 // 確定のあとに開いた人、再読み込みした人に回さないのは、演出をサーバーの状態に依存させず、再生済みの記録を持たないため
-export function SeasoningVote({ progress }: { progress: SeasoningProgress }) {
+export function SeasoningVote({
+  progress,
+  onRevealDone,
+}: {
+  progress: SeasoningProgress;
+  // 演出（投票結果とルーレット）を見終わったことを、煮込みの画面へ移ってよい合図として親に伝える
+  onRevealDone?: () => void;
+}) {
   const { hasVoted, decided } = progress;
   const [sawUndecided] = useState(decided === null);
   const [tallyDone, setTallyDone] = useState(false);
@@ -179,7 +186,10 @@ export function SeasoningVote({ progress }: { progress: SeasoningProgress }) {
         <SeasoningRoulette
           candidates={decided.lot.candidates}
           result={decided.seasoning}
-          onDone={() => setRouletteDone(true)}
+          onDone={() => {
+            setRouletteDone(true);
+            onRevealDone?.();
+          }}
         />
       </>
     );

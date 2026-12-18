@@ -9,11 +9,14 @@ import { Spinner } from "../components/Spinner.tsx";
 import { drawFailureMessage } from "../lib/drawFailureMessage.ts";
 import { usePotConnection } from "../lib/PotConnectionContext.ts";
 import { drawCard } from "../lib/potsApi.ts";
+import { useReducedMotion } from "../lib/useReducedMotion.ts";
 import { useRetryWhenStuck } from "../lib/useRetryWhenStuck.ts";
+import { RevealScreen } from "./RevealScreen.tsx";
+import { SimmerScreen } from "./SimmerScreen.tsx";
 
 const unavailableMessage = "この鍋を表示できません。削除されたか、この端末は参加していません。";
 
-type DrawingView = Extract<PotView, { stage: "draw" | "seasoning" }>;
+type DrawingView = Extract<PotView, { stage: "draw" | "seasoning" | "simmer" | "reveal" }>;
 
 // 選んでいる最中を全員に知らせる。つなぎ直したあとは新しい接続に印がないので、開き直したときにも送る。
 // 選ぶのをやめたとき（失敗で選び直すとき、画面を離れるとき）は、cleanup で下ろす
@@ -107,10 +110,10 @@ function FaceDownCards({ slotCount }: { slotCount: number }) {
   );
 }
 
-function Draw({ view }: { view: DrawingView }) {
+function Draw({ view, onRevealDone }: { view: DrawingView; onRevealDone: () => void }) {
   const { drawnCount, memberCount, hasDrawn, slotCount, seats } = view.draw;
   const seatOf = (seat: number) => seats.find((entry) => entry.seat === seat);
-  const seasoning = view.stage === "seasoning" ? view.seasoning : undefined;
+  const seasoning = view.stage === "draw" ? undefined : view.seasoning;
   const voteSeatOf = (seat: number) => seasoning?.seats.find((entry) => entry.seat === seat);
   return (
     <>
@@ -140,7 +143,7 @@ function Draw({ view }: { view: DrawingView }) {
         }}
       />
       {seasoning !== undefined ? (
-        <SeasoningVote progress={seasoning} />
+        <SeasoningVote progress={seasoning} onRevealDone={onRevealDone} />
       ) : hasDrawn ? (
         <p className="mt-6">引きました。ほかの人を待っています。</p>
       ) : (
@@ -150,14 +153,64 @@ function Draw({ view }: { view: DrawingView }) {
   );
 }
 
+// 味付けが決まると、サーバーのビューはすぐ煮込みの段階になる（煮込みが演出より先に終われば、実食の段階になる）。同率1位の演出（投票結果とルーレット）を、投票の最中から見ていた画面は、
+// 見終わるまで、この画面で続ける。待たない人（確定のあとに開いた、再読み込みした、動きを減らす設定の人）は、すぐ煮込みの画面にする。
+// 見た・見終わったをラウンドの番号で持つのは、次のラウンドの同率1位の演出を、前のラウンドの記録で飛ばさないため
+function useVoteReveal(view: PotView | null | undefined) {
+  const reducedMotion = useReducedMotion();
+  const [watchedRound, setWatchedRound] = useState<number | null>(null);
+  const [doneRound, setDoneRound] = useState<number | null>(null);
+  const roundNumber = view?.round?.number ?? null;
+  if (
+    view?.stage === "seasoning" &&
+    view.seasoning.decided === null &&
+    watchedRound !== roundNumber
+  ) {
+    setWatchedRound(roundNumber);
+  }
+  const revealing =
+    (view?.stage === "simmer" || view?.stage === "reveal") &&
+    watchedRound === roundNumber &&
+    view.seasoning.decided.lot !== null &&
+    !reducedMotion &&
+    doneRound !== roundNumber;
+  return { revealing, finish: () => setDoneRound(roundNumber) };
+}
+
+function DrawRoom({
+  view,
+  revealing,
+  onRevealDone,
+}: {
+  view: DrawingView;
+  revealing: boolean;
+  onRevealDone: () => void;
+}) {
+  if (!revealing && view.stage === "simmer") {
+    return <SimmerScreen view={view} />;
+  }
+  if (!revealing && view.stage === "reveal") {
+    return <RevealScreen view={view} />;
+  }
+  return <Draw view={view} onRevealDone={onRevealDone} />;
+}
+
 // 見出しを画面に出さないのは、デザインが、見出しの場所にラウンドと進み具合を置いているため。読み上げには残す
 export function DrawScreen() {
+  const { view } = usePotConnection();
+  const { revealing, finish } = useVoteReveal(view);
+  const showsDish = !revealing && (view?.stage === "simmer" || view?.stage === "reveal");
   return (
     <>
-      <h1 className="sr-only">札を引く</h1>
+      <h1 className="sr-only">{showsDish ? "煮込み・実食" : "札を引く"}</h1>
       <PotConnectionGate unavailableMessage={unavailableMessage}>
-        {(view) =>
-          view.stage === "draw" || view.stage === "seasoning" ? <Draw view={view} /> : null
+        {(gated) =>
+          gated.stage === "draw" ||
+          gated.stage === "seasoning" ||
+          gated.stage === "simmer" ||
+          gated.stage === "reveal" ? (
+            <DrawRoom view={gated} revealing={revealing} onRevealDone={finish} />
+          ) : null
         }
       </PotConnectionGate>
     </>

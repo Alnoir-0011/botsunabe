@@ -13,7 +13,8 @@ type Credential = { cookie: string; nickname: string };
 
 type Pot = { potId: string; inviteToken: string; host: Credential; members: Credential[] };
 
-type SeasoningView = Extract<PotView, { stage: "seasoning" }>;
+// 決まったあとは stage が simmer になるが、投票の結果（seasoning）は、どちらの段階でも同じ形で返る
+type SeasoningView = Extract<PotView, { stage: "seasoning" | "simmer" }>;
 
 const cookieOf = (response: Response) =>
   (response.headers.getSetCookie()[0] ?? "").split(";")[0] ?? "";
@@ -128,7 +129,7 @@ const viewOf = async (pot: Pot, who: Credential) =>
 
 const seasoningViewOf = async (pot: Pot, who: Credential) => {
   const view = await viewOf(pot, who);
-  if (view.stage !== "seasoning") {
+  if (view.stage !== "seasoning" && view.stage !== "simmer") {
     throw new Error(`投票の段階ではありません: ${view.stage}`);
   }
   return view as SeasoningView;
@@ -168,6 +169,13 @@ const voteRows = (potId: string) =>
   runInDurableObject(stubOf(potId), (_instance, state) =>
     state.storage.sql.exec("SELECT member_id, seasoning FROM seasoning_vote").toArray(),
   ) as Promise<{ member_id: string; seasoning: string }[]>;
+
+const dishCountOf = (potId: string) =>
+  runInDurableObject(
+    stubOf(potId),
+    (_instance, state) =>
+      state.storage.sql.exec("SELECT COUNT(*) AS n FROM dish").one().n as number,
+  );
 
 const alarmOf = (potId: string) =>
   runInDurableObject(stubOf(potId), (_instance, state) => state.storage.getAlarm());
@@ -448,12 +456,15 @@ describe("味付けが決まる", () => {
     expect(await voteRows(pot.potId)).toHaveLength(2);
   });
 
-  it("決まったあとは、アラームを削除の期限に置く", async () => {
+  it("決まったあと、煮込みが終わると、アラームを削除の期限に置く", async () => {
     const pot = await drawnPot(2);
     await vote(pot, pot.host, "kids");
     await vote(pot, pot.members[1] as Credential, "kids");
 
-    expect(await alarmOf(pot.potId)).toBe(await deleteAtOf(pot.potId));
+    await vi.waitFor(async () => {
+      expect(await dishCountOf(pot.potId)).toBe(1);
+      expect(await alarmOf(pot.potId)).toBe(await deleteAtOf(pot.potId));
+    });
   });
 
   it("決まったあとに再読み込みしても、同じ結果が返る（くじの候補も変わらない）", async () => {
@@ -501,6 +512,8 @@ describe("抜けた人の扱い", () => {
     await runDurableObjectAlarm(stubOf(pot.potId));
 
     expect(await roundOf(pot.potId)).toEqual({ seasoning: "kids" });
+    // 確定のあと、同じアラームの続きで煮込みが始まり、一品ができる
+    await vi.waitFor(async () => expect(await dishCountOf(pot.potId)).toBe(1));
   });
 
   it("投票済みの人が抜けても、その票は残る", async () => {

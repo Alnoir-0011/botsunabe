@@ -140,6 +140,15 @@ export async function startPot(potId: string): Promise<void> {
   }
 }
 
+export async function resimmerPot(potId: string): Promise<void> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/resimmer`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+}
+
 // 成功しても本文がないのは、引いた本人にも、どの手札を引いたかを返さないため
 export async function drawCard(potId: string, position: number): Promise<void> {
   const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/draw`, {

@@ -46,8 +46,10 @@ export type SeasoningProgress = {
 export type SeasoningSeatView = { seat: number; hasVoted: boolean };
 
 // 一品ができたかどうかは含めない。実食（F-10）まで、一品に関する情報を通信に載せないため。
-// burnt だけを返すのは、3回とも失敗して止まった鍋が、画面で「煮込み中」のまま動いて見えないようにするため
-export type SimmerProgress = { burnt: boolean };
+// burnt を返すのは、3回とも失敗して止まった鍋が、画面で「煮込み中」のまま動いて見えないようにするため。
+// resimmered（煮込み直し済み）を返すのは、焦げの1回目（奉行が煮込み直せる）と、煮込み直しでも焦げて確定した状態を、画面が見分けるため。
+// burnt && resimmered は、一品なしで次へ進む状態
+export type SimmerProgress = { burnt: boolean; resimmered: boolean };
 
 // 実食で公開する一品。card_usages は記録用で、プレイヤーに返さない
 export type DishView = {

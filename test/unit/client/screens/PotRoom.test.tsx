@@ -75,7 +75,7 @@ describe("potRoomStage", () => {
           seats: [],
           decided: { seasoning: "kids", lot: null, tally: [] },
         },
-        simmer: { burnt: false },
+        simmer: { burnt: false, resimmered: false },
       }),
       stage: "draw",
     },

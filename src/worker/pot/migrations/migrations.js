@@ -5,6 +5,7 @@ import m0002 from './0002_harsh_red_ghost.sql';
 import m0003 from './0003_deep_maginty.sql';
 import m0004 from './0004_fresh_mojo.sql';
 import m0005 from './0005_absent_lockjaw.sql';
+import m0006 from './0006_swift_thor.sql';
 
   export default {
     journal,
@@ -14,7 +15,8 @@ m0001,
 m0002,
 m0003,
 m0004,
-m0005
+m0005,
+m0006
     }
   }
   

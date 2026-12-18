@@ -17,19 +17,25 @@ type Pot = { potId: string; inviteToken: string; host: Credential; members: Cred
 const cookieOf = (response: Response) =>
   (response.headers.getSetCookie()[0] ?? "").split(";")[0] ?? "";
 
-type RequestOptions = { method?: string; body?: unknown; rawBody?: string; cookie?: string };
+type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  rawBody?: string;
+  cookie?: string;
+  ip?: string;
+};
 
 // IP を呼び出しごとに変えるのは、回数制限に、ほかのテストが巻き込まれないため
 function request(
   path: string,
-  { method = "GET", body, rawBody, cookie = "" }: RequestOptions = {},
+  { method = "GET", body, rawBody, cookie = "", ip = crypto.randomUUID() }: RequestOptions = {},
 ) {
   return exports.default.fetch(`${origin}${path}`, {
     method,
     headers: {
       Origin: origin,
       Cookie: cookie,
-      "cf-connecting-ip": crypto.randomUUID(),
+      "cf-connecting-ip": ip,
       "Content-Type": "application/json",
     },
     body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body)),
@@ -129,10 +135,12 @@ const setOfflineSince = (potId: string, nickname: string, value: number | null) 
 
 const roundOf = async (potId: string) =>
   (
-    await sql<{ status: string; seasoning: string | null; simmer_attempts: number }>(
-      potId,
-      "SELECT status, seasoning, simmer_attempts FROM round",
-    )
+    await sql<{
+      status: string;
+      seasoning: string | null;
+      simmer_attempts: number;
+      simmer_runs: number;
+    }>(potId, "SELECT status, seasoning, simmer_attempts, simmer_runs FROM round")
   )[0];
 
 const dishesOf = (potId: string) =>
@@ -154,8 +162,6 @@ async function anonymizeHands(potId: string) {
 
 type SimmeringOptions = {
   login?: string;
-  // 待ちを空けない既定にするのは、再試行のテストが、5秒ごとの待ちを実時間で待たないため
-  retryDelayMs?: number;
   prepare?: (pot: Pot) => Promise<void>;
 };
 
@@ -168,12 +174,9 @@ const fieldsOf = (potId: string, apply: (fields: Record<string, unknown>) => voi
 async function simmeringPot(
   capacity: number,
   seasoning = "kids",
-  { login, retryDelayMs = 0, prepare }: SimmeringOptions = {},
+  { login, prepare }: SimmeringOptions = {},
 ): Promise<Pot> {
   const pot = await startedPot(capacity, login);
-  await fieldsOf(pot.potId, (fields) => {
-    fields.simmerRetryDelayMs = retryDelayMs;
-  });
   await anonymizeHands(pot.potId);
   await prepare?.(pot);
   for (const member of pot.members) {
@@ -245,7 +248,7 @@ describe("煮込みの始まり", () => {
         stage: "simmer",
         round: { number: 1 },
         seasoning: { decided: { seasoning: "tool" } },
-        simmer: { burnt: false },
+        simmer: { burnt: false, resimmered: false },
       });
     }
     release();
@@ -333,27 +336,8 @@ describe("煮込みの結果", () => {
   });
 });
 
-describe("失敗と再試行", () => {
-  it("失敗しても、同じ煮込みの中でやり直し、成功したらそこで止まる", async () => {
-    let calls = 0;
-    stubOpenAi({
-      respond: (cardCount) => {
-        calls += 1;
-        return calls === 1
-          ? failing()
-          : HttpResponse.json(responsesBody(JSON.stringify(dishFor(cardCount))));
-      },
-    });
-    const pot = await simmeringPot(2);
-
-    await finished(pot);
-
-    expect(calls).toBe(2);
-    expect(await dishesOf(pot.potId)).toHaveLength(1);
-    expect(await roundOf(pot.potId)).toMatchObject({ status: "revealed", simmer_attempts: 2 });
-  });
-
-  it("3回とも失敗したら、焦げとして止め、全員の画面に知らせる。一品は作らない", async () => {
+describe("失敗と焦げ", () => {
+  it("失敗したら、自動ではやり直さずに焦げとして止め、全員の画面に知らせる。一品は作らない", async () => {
     let calls = 0;
     stubOpenAi({
       respond: () => {
@@ -364,12 +348,16 @@ describe("失敗と再試行", () => {
     const pot = await simmeringPot(2);
 
     await finished(pot);
+    await new Promise((resolve) => setTimeout(resolve, 300));
 
-    expect(calls).toBe(maxSimmerAttempts);
-    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_attempts: 3 });
+    expect(calls).toBe(1);
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_attempts: 1 });
     expect(await dishesOf(pot.potId)).toEqual([]);
     for (const member of pot.members) {
-      expect(await viewOf(pot, member)).toMatchObject({ stage: "simmer", simmer: { burnt: true } });
+      expect(await viewOf(pot, member)).toMatchObject({
+        stage: "simmer",
+        simmer: { burnt: true, resimmered: false },
+      });
     }
   });
 
@@ -391,35 +379,37 @@ describe("失敗と再試行", () => {
 
     await finished(pot);
 
-    expect(calls).toBe(maxSimmerAttempts);
+    expect(calls).toBe(1);
     expect((await roundOf(pot.potId))?.status).toBe("burnt");
   });
 
-  it("JSON でない返事と、途中で切れた返事も、失敗として扱う", async () => {
-    const replies = [
-      () => HttpResponse.json(responsesBody("これは JSON ではない")),
-      () => HttpResponse.json(responsesBody("{", "incomplete")),
-      () => HttpResponse.json(responsesBody("{}")),
-    ];
-    stubOpenAi({ respond: () => replies.shift()?.() ?? failing() });
+  it.each([
+    ["JSON でない返事", () => HttpResponse.json(responsesBody("これは JSON ではない"))],
+    ["途中で切れた返事", () => HttpResponse.json(responsesBody("{", "incomplete"))],
+    ["項目のない返事", () => HttpResponse.json(responsesBody("{}"))],
+  ])("%sも、失敗として扱う", async (_name, reply) => {
+    stubOpenAi({ respond: reply });
     const pot = await simmeringPot(2);
 
     await finished(pot);
 
-    expect(replies).toHaveLength(0);
     expect((await roundOf(pot.potId))?.status).toBe("burnt");
   });
 
-  it("Moderation が flagged にした一品は保存せず、失敗として再試行する", async () => {
+  it("再送した一品も Moderation が flagged にしたら、保存せずに焦げにする。送るのは2回まで", async () => {
     const requests = stubOpenAi({ flagged: (texts) => texts.includes(dishFor(2).title) });
     const pot = await simmeringPot(2);
 
     await finished(pot);
+    await new Promise((resolve) => setTimeout(resolve, 300));
 
     expect(requests.responses).toHaveLength(maxSimmerAttempts);
-    expect(requests.moderations).toHaveLength(maxSimmerAttempts * 2);
+    expect(requests.moderations).toHaveLength(1 + maxSimmerAttempts);
     expect(await dishesOf(pot.potId)).toEqual([]);
-    expect((await roundOf(pot.potId))?.status).toBe("burnt");
+    expect(await roundOf(pot.potId)).toMatchObject({
+      status: "burnt",
+      simmer_attempts: maxSimmerAttempts,
+    });
   });
 
   it("Moderation を呼べなかったときも、確認できていない一品は保存しない", async () => {
@@ -433,7 +423,7 @@ describe("失敗と再試行", () => {
     expect((await roundOf(pot.potId))?.status).toBe("burnt");
   });
 
-  it("アラームが再実行されても、1回の煮込みで送る回数は3回を超えない", async () => {
+  it("試行を使い切った煮込みは、アラームが再実行されても、OpenAI を呼ばずに焦げにする", async () => {
     let calls = 0;
     stubOpenAi({
       respond: () => {
@@ -443,70 +433,65 @@ describe("失敗と再試行", () => {
     });
     const pot = await simmeringPot(2);
     await finished(pot);
-    await sql(pot.potId, "UPDATE round SET status = 'simmering'");
+    await sql(
+      pot.potId,
+      "UPDATE round SET status = 'simmering', simmer_attempts = ?",
+      maxSimmerAttempts,
+    );
 
     await runDurableObjectAlarm(stubOf(pot.potId));
 
-    expect(calls).toBe(maxSimmerAttempts);
+    expect(calls).toBe(1);
     expect((await roundOf(pot.potId))?.status).toBe("burnt");
   });
 
-  it("途中まで試した煮込みは、残りの回数だけ試す", async () => {
+  it("一品が Moderation に引っかかったら、Moderation に触れない指示を足した別のプロンプトで1回だけ送り直し、通ったら保存する", async () => {
     let calls = 0;
-    stubOpenAi({
-      respond: () => {
+    const requests = stubOpenAi({
+      respond: (cardCount) => {
         calls += 1;
-        return failing();
+        const title = calls === 1 ? "危ない案" : "安全な案";
+        return HttpResponse.json(responsesBody(JSON.stringify({ ...dishFor(cardCount), title })));
       },
+      flagged: (texts) => texts.includes("危ない案"),
     });
     const pot = await simmeringPot(2);
+
     await finished(pot);
-    calls = 0;
-    await sql(pot.potId, "UPDATE round SET status = 'simmering', simmer_attempts = 2");
 
-    await runDurableObjectAlarm(stubOf(pot.potId));
-
-    expect(calls).toBe(1);
+    const [first, second] = requests.responses as { instructions: string; input: string }[];
+    expect(calls).toBe(2);
+    expect(first?.instructions).not.toContain("<safety>");
+    expect(second?.instructions).toContain("<safety>");
+    expect(second?.input).toBe(first?.input);
+    // 引っかかった一品の文を、送り直しの入力に載せない
+    expect(JSON.stringify(second)).not.toContain("危ない案");
+    expect(requests.moderations).toHaveLength(3);
+    expect(await dishesOf(pot.potId)).toMatchObject([
+      { title: "安全な案", prompt_version: "v2-safer" },
+    ]);
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "revealed", simmer_attempts: 2 });
   });
 
-  it("失敗した試行のあとは、待ちを空けてから次を試す。続けて送らない", async () => {
+  it("一品が引っかかったあとの送り直しが、別の理由で失敗したら、焦げにする", async () => {
     let calls = 0;
     stubOpenAi({
-      respond: () => {
+      respond: (cardCount) => {
         calls += 1;
-        return failing();
+        return calls === 1
+          ? HttpResponse.json(responsesBody(JSON.stringify(dishFor(cardCount))))
+          : failing();
       },
+      flagged: (texts) => texts.includes(dishFor(2).title),
     });
-    const pot = await simmeringPot(2, "kids", { retryDelayMs: 5000 });
-    const before = Date.now();
+    const pot = await simmeringPot(2);
 
-    await vi.waitFor(() => expect(calls).toBe(1));
+    await finished(pot);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const alarmAt = await runInDurableObject(stubOf(pot.potId), (_instance, state) =>
-      state.storage.getAlarm(),
-    );
 
-    expect(calls).toBe(1);
-    expect(alarmAt).toBeGreaterThanOrEqual(before + 4000);
-    // 5秒後のアラームが、あとのテストで未登録の通信を起こさないよう、止めておく
-    await sql(pot.potId, "UPDATE round SET status = 'burnt'");
-  });
-
-  it("待ちの途中で鳴ったアラームは、送らずに、待ちの終わりへ張り直す", async () => {
-    let calls = 0;
-    stubOpenAi({
-      respond: () => {
-        calls += 1;
-        return failing();
-      },
-    });
-    const pot = await simmeringPot(2, "kids", { retryDelayMs: 5000 });
-    await vi.waitFor(() => expect(calls).toBe(1));
-
-    await runDurableObjectAlarm(stubOf(pot.potId));
-
-    expect(calls).toBe(1);
-    await sql(pot.potId, "UPDATE round SET status = 'burnt'");
+    expect(calls).toBe(2);
+    expect(await dishesOf(pot.potId)).toEqual([]);
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_attempts: 2 });
   });
 
   it("試行を数える保存が失敗しても、続けて鳴らさず、長めに待つ。OpenAI は呼ばない", async () => {
@@ -822,7 +807,7 @@ describe("生成の前の札の確認と、原文の引用の防止", () => {
     }
   });
 
-  it("札が Moderation に引っかかったら、生成を呼ばず、やり直さず、すぐ焦げにする", async () => {
+  it("札が Moderation に引っかかったら、生成を呼ばずに焦げにする", async () => {
     const requests = stubOpenAi({
       flagged: (texts) => texts.some((text) => text.startsWith("タイトル")),
     });
@@ -832,11 +817,14 @@ describe("生成の前の札の確認と、原文の引用の防止", () => {
 
     expect(requests.responses).toEqual([]);
     expect(requests.moderations).toHaveLength(1);
-    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_attempts: 1 });
+    expect(await roundOf(pot.potId)).toMatchObject({
+      status: "burnt",
+      simmer_attempts: 1,
+    });
     expect(await dishesOf(pot.potId)).toEqual([]);
   });
 
-  it("札の Moderation を呼べなかったときは、生成を呼ばず、失敗として再試行する", async () => {
+  it("札の Moderation を呼べなかったときは、生成を呼ばず、失敗として扱う", async () => {
     const requests = stubOpenAi();
     network.use(http.post(moderationsUrl, () => new HttpResponse(null, { status: 500 })));
     const pot = await simmeringPot(2);
@@ -844,7 +832,7 @@ describe("生成の前の札の確認と、原文の引用の防止", () => {
     await finished(pot);
 
     expect(requests.responses).toEqual([]);
-    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_attempts: 3 });
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_attempts: 1 });
   });
 
   it("プロンプトで、札の文を原文のまま引用しないよう指示する", async () => {
@@ -858,37 +846,27 @@ describe("生成の前の札の確認と、原文の引用の防止", () => {
     );
   });
 
-  it("一品に札の原文が写っていたら、句読点や空白を変えていても、失敗として再試行する", async () => {
-    let calls = 0;
+  it("一品に札の原文が写っていたら、句読点や空白を変えていても、失敗として扱い、写った一品は保存しない", async () => {
     stubOpenAi({
-      respond: (cardCount) => {
-        calls += 1;
-        const dish = dishFor(cardCount);
-        return HttpResponse.json(
+      respond: (cardCount) =>
+        HttpResponse.json(
           responsesBody(
-            JSON.stringify(
-              calls === 1
-                ? {
-                    ...dish,
-                    concept: `ある日、締切の三日前に、取引先の仕様が全部 ひっくり返ったので、作り直す時間がなかった！`,
-                  }
-                : dish,
-            ),
+            JSON.stringify({
+              ...dishFor(cardCount),
+              concept: `ある日、締切の三日前に、取引先の仕様が全部 ひっくり返ったので、作り直す時間がなかった！`,
+            }),
           ),
-        );
-      },
+        ),
     });
     const pot = await simmeringPot(2, "kids", { prepare: withReasons });
 
     await finished(pot);
 
-    expect(calls).toBe(2);
-    expect(await dishesOf(pot.potId)).toHaveLength(1);
-    expect(JSON.stringify(await dishesOf(pot.potId))).not.toContain("ひっくり返った");
-    expect(await roundOf(pot.potId)).toMatchObject({ status: "revealed", simmer_attempts: 2 });
+    expect(await dishesOf(pot.potId)).toEqual([]);
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_attempts: 1 });
   });
 
-  it("3回とも原文を写したら、焦げにして、写った一品は保存しない", async () => {
+  it("原文をそのまま写した一品は、焦げにして、保存しない", async () => {
     stubOpenAi({
       respond: (cardCount) =>
         HttpResponse.json(
@@ -957,5 +935,357 @@ describe("煮込みの秘匿", () => {
     expect(output).not.toContain("秘密");
     expect(output).not.toContain("タイトル");
     logged.mockRestore();
+  });
+});
+
+// 失敗と成功を、テストの途中で切り替える。待ちたいときは gate を差す
+function controlledOpenAi() {
+  const state = {
+    calls: 0,
+    failing: true,
+    flagged: false,
+    gate: undefined as Promise<void> | undefined,
+  };
+  stubOpenAi({
+    respond: async (cardCount) => {
+      state.calls += 1;
+      await state.gate;
+      return state.failing
+        ? failing()
+        : HttpResponse.json(responsesBody(JSON.stringify(dishFor(cardCount))));
+    },
+    flagged: () => state.flagged,
+  });
+  return state;
+}
+
+const resimmer = (potId: string, who?: Credential) =>
+  request(`/api/pots/${potId}/resimmer`, { method: "POST", cookie: who?.cookie });
+
+const settledAs = (potId: string, status: string, attempts: number, runs: number) =>
+  vi.waitFor(
+    async () =>
+      expect(await roundOf(potId)).toMatchObject({
+        status,
+        simmer_attempts: attempts,
+        simmer_runs: runs,
+      }),
+    { timeout: 5000 },
+  );
+
+async function burntPot(openAi: ReturnType<typeof controlledOpenAi>, capacity = 2) {
+  const pot = await simmeringPot(capacity);
+  await settledAs(pot.potId, "burnt", 1, 1);
+  expect(openAi.calls).toBe(1);
+  return pot;
+}
+
+describe("煮込み直し", () => {
+  it("奉行が煮込み直すと、試行を数え直して、全員の画面が煮込み直しの表示になる", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+    openAi.failing = false;
+    let release: () => void = () => {};
+    openAi.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(204);
+
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "simmering", simmer_runs: 2 });
+    for (const member of pot.members) {
+      expect(await viewOf(pot, member)).toMatchObject({
+        stage: "simmer",
+        simmer: { burnt: false, resimmered: true },
+      });
+    }
+    release();
+    await vi.waitFor(async () => expect((await dishesOf(pot.potId)).length).toBe(1), {
+      timeout: 5000,
+    });
+    expect(await roundOf(pot.potId)).toMatchObject({
+      status: "revealed",
+      simmer_attempts: 1,
+      simmer_runs: 2,
+    });
+    expect(openAi.calls).toBe(2);
+  });
+
+  it("煮込み直しも、自動ではやり直さない。焦げた煮込みと合わせて、OpenAI は最大2回", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(204);
+    await settledAs(pot.potId, "burnt", 1, 2);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(openAi.calls).toBe(2);
+    expect(await dishesOf(pot.potId)).toEqual([]);
+  });
+
+  it("煮込み直しでも焦げたら、一品なしで確定し、もう煮込み直せない", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+    await resimmer(pot.potId, pot.host);
+    await settledAs(pot.potId, "burnt", 1, 2);
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(409);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(openAi.calls).toBe(2);
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_runs: 2 });
+    for (const member of pot.members) {
+      expect(await viewOf(pot, member)).toMatchObject({
+        stage: "simmer",
+        simmer: { burnt: true, resimmered: true },
+      });
+    }
+  });
+
+  it("札が Moderation に引っかかって焦げたときも、1回は煮込み直せる", async () => {
+    const openAi = controlledOpenAi();
+    openAi.flagged = true;
+    const pot = await simmeringPot(2);
+    await settledAs(pot.potId, "burnt", 1, 1);
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(204);
+    await settledAs(pot.potId, "burnt", 1, 2);
+
+    expect(openAi.calls).toBe(0);
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(409);
+  });
+
+  it("奉行以外は煮込み直せない。状態も変わらない", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+    const guest = pot.members[1];
+    if (!guest) {
+      throw new Error("参加者がいません");
+    }
+
+    expect((await resimmer(pot.potId, guest)).status).toBe(403);
+
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_runs: 1 });
+    expect(openAi.calls).toBe(1);
+  });
+
+  it("参加していない人と、存在しない鍋は 404", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+
+    expect((await resimmer(pot.potId)).status).toBe(404);
+    expect((await resimmer("0".repeat(64), pot.host)).status).toBe(404);
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_runs: 1 });
+  });
+
+  it("煮込み中は煮込み直せない", async () => {
+    const openAi = controlledOpenAi();
+    let release: () => void = () => {};
+    openAi.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pot = await simmeringPot(2);
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(409);
+
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "simmering", simmer_runs: 1 });
+    openAi.failing = false;
+    release();
+    await finished(pot);
+  });
+
+  it("出来上がった一品は作り直せない", async () => {
+    const openAi = controlledOpenAi();
+    openAi.failing = false;
+    const pot = await simmeringPot(2);
+    await finished(pot);
+    const [dish] = await dishesOf(pot.potId);
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(409);
+
+    expect(await dishesOf(pot.potId)).toEqual([dish]);
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "revealed", simmer_runs: 1 });
+  });
+
+  it("札を引く前の鍋は煮込み直せない", async () => {
+    controlledOpenAi();
+    const pot = await startedPot(2);
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(409);
+  });
+
+  it("焦げても、引かれた札の記録も手札の行も残る（札の扱いは次のラウンドの作成で決まる）", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+    await resimmer(pot.potId, pot.host);
+    await settledAs(pot.potId, "burnt", 1, 2);
+
+    const assignments = await sql<{ drawn_hand_id: string | null }>(
+      pot.potId,
+      "SELECT drawn_hand_id FROM assignment",
+    );
+    const hands = await sql<{ id: string }>(pot.potId, "SELECT id FROM hand");
+
+    expect(assignments).toHaveLength(2);
+    expect(assignments.every(({ drawn_hand_id }) => drawn_hand_id !== null)).toBe(true);
+    expect(hands).toHaveLength(2 * handSize);
+  });
+
+  it("煮込み直しの通知は全員の接続に届き、焦げの状態は、2つの真偽値のほかに何も含まない", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+    const guest = pot.members[1];
+    if (!guest) {
+      throw new Error("参加者がいません");
+    }
+    const { ws, received } = await connect(pot, guest);
+    await vi.waitFor(() => expect(received.length).toBeGreaterThan(0));
+    received.length = 0;
+    let release: () => void = () => {};
+    openAi.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await resimmer(pot.potId, pot.host);
+
+    await vi.waitFor(() => {
+      const view = JSON.parse(received.at(-1) ?? "{}").view as PotView | undefined;
+      expect(view).toMatchObject({ stage: "simmer" });
+      expect((view as Extract<PotView, { stage: "simmer" }>).simmer).toEqual({
+        burnt: false,
+        resimmered: true,
+      });
+    });
+    openAi.failing = false;
+    release();
+    await vi.waitFor(async () => expect((await dishesOf(pot.potId)).length).toBe(1), {
+      timeout: 5000,
+    });
+    ws.close();
+  });
+
+  it("一品が引っかかり続けても、煮込み直しを含めて、生成を送るのは4回まで", async () => {
+    const requests = stubOpenAi({ flagged: (texts) => texts.includes(dishFor(2).title) });
+    const pot = await simmeringPot(2);
+    await settledAs(pot.potId, "burnt", maxSimmerAttempts, 1);
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(204);
+    await settledAs(pot.potId, "burnt", maxSimmerAttempts, 2);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(requests.responses).toHaveLength(maxSimmerAttempts * 2);
+    expect(await dishesOf(pot.potId)).toEqual([]);
+  });
+
+  it("同時に2回送っても、煮込み直せるのは1回だけで、OpenAI は最大2回", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+
+    const statuses = (
+      await Promise.all([resimmer(pot.potId, pot.host), resimmer(pot.potId, pot.host)])
+    ).map((response) => response.status);
+
+    expect(statuses.sort()).toEqual([204, 409]);
+    await settledAs(pot.potId, "burnt", 1, 2);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(openAi.calls).toBe(2);
+  });
+
+  it("ログインユーザーが奉行の鍋でも、煮込み直せる", async () => {
+    const openAi = controlledOpenAi();
+    const { cookie } = await signIn("github", { id: "100", email: "taro@example.com" });
+    const pot = await simmeringPot(2, "kids", { login: cookie });
+    await settledAs(pot.potId, "burnt", 1, 1);
+
+    expect((await resimmer(pot.potId, { cookie, nickname: "Taro" })).status).toBe(204);
+
+    await settledAs(pot.potId, "burnt", 1, 2);
+    expect(openAi.calls).toBe(2);
+  });
+
+  it("開始前の鍋は煮込み直せない", async () => {
+    controlledOpenAi();
+    const pot = await openedPot(2);
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(409);
+  });
+
+  it("アラームを張れなかったときは、つなぎ直しで張り直して、煮込みを始める", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await fieldsOf(pot.potId, (fields) => {
+      fields.scheduleAlarm = () => Promise.reject(new Error("setAlarm に失敗"));
+    });
+    openAi.failing = false;
+
+    expect((await resimmer(pot.potId, pot.host)).status).toBe(204);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(openAi.calls).toBe(1);
+    expect((await roundOf(pot.potId))?.status).toBe("simmering");
+
+    await fieldsOf(pot.potId, (fields) => {
+      Reflect.deleteProperty(fields, "scheduleAlarm");
+    });
+    const { ws } = await connect(pot, pot.host);
+
+    await vi.waitFor(async () => expect((await dishesOf(pot.potId)).length).toBe(1), {
+      timeout: 5000,
+    });
+    ws.close();
+    logged.mockRestore();
+  });
+});
+
+describe("煮込み直しの経路の守り", () => {
+  it("Origin が違う POST は、403 で断る", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+
+    const response = await exports.default.fetch(`${origin}/api/pots/${pot.potId}/resimmer`, {
+      method: "POST",
+      headers: { Origin: "https://evil.example", Cookie: pot.host.cookie },
+    });
+
+    expect(response.status).toBe(403);
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_runs: 1 });
+  });
+
+  it("POST 以外は、405 と Allow を返す", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+
+    const response = await request(`/api/pots/${pot.potId}/resimmer`, { cookie: pot.host.cookie });
+
+    expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe("POST");
+  });
+
+  it("本文が256バイトを超えると、読む前に 413 で断る", async () => {
+    const openAi = controlledOpenAi();
+    const pot = await burntPot(openAi);
+
+    const response = await request(`/api/pots/${pot.potId}/resimmer`, {
+      method: "POST",
+      cookie: pot.host.cookie,
+      rawBody: "x".repeat(300),
+    });
+
+    expect(response.status).toBe(413);
+    expect(await roundOf(pot.potId)).toMatchObject({ status: "burnt", simmer_runs: 1 });
+  });
+
+  it("同じ IP から60秒に30回を超えると 429 を返す", async () => {
+    const ip = crypto.randomUUID();
+    const missingPot = "0".repeat(64);
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 31; attempt++) {
+      statuses.push(
+        (await request(`/api/pots/${missingPot}/resimmer`, { method: "POST", ip })).status,
+      );
+    }
+
+    expect(statuses.slice(0, 30)).toEqual(Array(30).fill(404));
+    expect(statuses[30]).toBe(429);
   });
 });

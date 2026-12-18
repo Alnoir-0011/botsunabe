@@ -70,7 +70,7 @@ test("同率1位のルーレットと投票結果を、CSP に違反せずに表
   await expect(page.getByText("同率1位のため、ルーレットで決めます")).toBeVisible();
   await expect(page.getByTestId("roulette-wheel")).toBeVisible({ timeout: 5000 });
   const style = await page.getByTestId("roulette-wheel").getAttribute("style");
-  await expect(page.getByText(/^出汁：/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/^味付け：/)).toBeVisible({ timeout: 10_000 });
 
   expect(style).toMatch(/rotate\(/);
   for (const screen of [page, guest.page]) {

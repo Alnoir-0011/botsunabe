@@ -83,6 +83,10 @@ export const hand = sqliteTable(
 
 export const roundStatuses = ["drawing", "simmering", "revealed", "burnt"] as const;
 
+// 煮込みの回数。煮込み直しは、焦げたラウンドに1回だけ
+export const firstSimmerRun = 1;
+export const resimmerRun = 2;
+
 // 値を文字列で連結するので、' を含む値が紛れると SQL が壊れる。定数だけを渡す前提を、エスケープでなく例外で守る
 const sqlList = (values: readonly string[]) =>
   sql.raw(
@@ -107,6 +111,10 @@ export const round = sqliteTable(
     // OpenAI へ送った回数。送る前に数えるのは、DO が再起動してアラームが再実行されても、1回の煮込みの上限（3回）を超えないため。
     // CHECK 制約にしないのは、SQLite では制約の追加が表の作り直しになり、外部キーの cascade で、割り当てと票が消えるため（上限は Pot が守る）
     simmerAttempts: integer("simmer_attempts").notNull().default(0),
+    // 煮込みの回数（1が最初の煮込み、2が煮込み直し）。焦げたラウンドの煮込み直しを1回に限るための印。
+    // round.status に「煮込み直しでも焦げた」を足さないのは、CHECK 制約の変更が表の作り直しになり、外部キーの cascade で、割り当てと票が消えるため。
+    // CHECK 制約を付けないのも同じ理由（上限は Pot が守る）
+    simmerRuns: integer("simmer_runs").notNull().default(firstSimmerRun),
   },
   (table) => [
     uniqueIndex("round_number_unique").on(table.number),

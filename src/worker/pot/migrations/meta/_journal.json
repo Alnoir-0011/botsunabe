@@ -43,6 +43,13 @@
       "when": 1797578020319,
       "tag": "0005_absent_lockjaw",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797612627920,
+      "tag": "0006_swift_thor",
+      "breakpoints": true
     }
   ]
 }

@@ -8,17 +8,21 @@ import {
   publicDishTexts,
 } from "./dish-schema.ts";
 import { quotesCard } from "./quote-check.ts";
-import { buildSimmerPrompt, promptVersion, type SimmerCard } from "./simmer-prompt.ts";
+import {
+  buildSimmerPrompt,
+  type PromptVariant,
+  promptVersionOf,
+  type SimmerCard,
+} from "./simmer-prompt.ts";
 
 export const simmerModel = "gpt-6-luna";
 
-// 1回の煮込みで OpenAI へ送れる回数（最初の1回と、自動の再試行2回）
-export const maxSimmerAttempts = 3;
+// 1回の煮込みで OpenAI へ送れる回数。
+// 自動で再試行するのは、一品が Moderation に引っかかったときの1回だけ（別のプロンプトで送る）。
+// ほかの失敗を自動で再試行しないのは、OpenAI の一時的な障害でも、再試行するかを奉行の判断（煮込み直し）にして、呼び出しを抑えるため
+export const maxSimmerAttempts = 2;
 
 export const simmerTimeoutMs = 60_000;
-
-// 失敗した試行のあとに空ける時間
-export const simmerRetryDelayMs = 5_000;
 
 // 試行を数える前後の保存が失敗したときの待ち。続けて鳴らさないための、長めの値
 export const simmerUnexpectedErrorDelayMs = 60_000;
@@ -42,11 +46,6 @@ export class SimmerFailure extends Error {
     super(kind);
     this.name = "SimmerFailure";
   }
-
-  // 札そのものが Moderation に引っかかったときは、やり直しても結果が変わらないため
-  get retryable(): boolean {
-    return this.kind !== "cardsFlagged";
-  }
 }
 
 export type GeneratedDish = {
@@ -67,8 +66,9 @@ async function requestDish(
   client: OpenAI,
   seasoning: SeasoningId,
   cards: readonly SimmerCard[],
+  variant: PromptVariant,
 ): Promise<DishOutput> {
-  const prompt = buildSimmerPrompt(seasoning, cards);
+  const prompt = buildSimmerPrompt(seasoning, cards, variant);
   let output: string;
   try {
     const response = await client.responses.create(
@@ -140,6 +140,21 @@ async function ensureAppropriate(client: OpenAI, dish: DishOutput): Promise<void
   }
 }
 
+async function produceDish(
+  client: OpenAI,
+  seasoning: SeasoningId,
+  cards: readonly SimmerCard[],
+  variant: PromptVariant,
+): Promise<GeneratedDish> {
+  const dish = await requestDish(client, seasoning, cards, variant);
+  // 出力の Moderation より先に確かめるのは、原文を写した一品を、無駄に分類にかけないため
+  if (quotesCard(publicDishTexts(dish), cards)) {
+    throw new SimmerFailure("quote");
+  }
+  await ensureAppropriate(client, dish);
+  return { dish, model: simmerModel, promptVersion: promptVersionOf(variant) };
+}
+
 export async function generateDish(
   env: SimmerEnv,
   seasoning: SeasoningId,
@@ -147,11 +162,15 @@ export async function generateDish(
 ): Promise<GeneratedDish> {
   const client = createClient(env);
   await ensureCardsAppropriate(client, cards);
-  const dish = await requestDish(client, seasoning, cards);
-  // 出力の Moderation より先に確かめるのは、原文を写した一品を、無駄に分類にかけないため
-  if (quotesCard(publicDishTexts(dish), cards)) {
-    throw new SimmerFailure("quote");
-  }
-  await ensureAppropriate(client, dish);
-  return { dish, model: simmerModel, promptVersion };
+  return produceDish(client, seasoning, cards, "standard");
+}
+
+// 一品が Moderation に引っかかったあとの再試行。同じプロンプトで送り直しても、同じ方向の案が返りやすいため、
+// Moderation に触れない指示を足したプロンプトで送る。札の確認は、最初の generateDish で済んでいるので、やり直さない
+export async function regenerateDishSafely(
+  env: SimmerEnv,
+  seasoning: SeasoningId,
+  cards: readonly SimmerCard[],
+): Promise<GeneratedDish> {
+  return produceDish(createClient(env), seasoning, cards, "safer");
 }

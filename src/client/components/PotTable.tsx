@@ -3,7 +3,9 @@ import { firstGrapheme } from "../lib/firstGrapheme.ts";
 import { type SeatPosition, seatMembers } from "../lib/seatLayout.ts";
 
 // detail は名前の下（上下の席では右）に添える短い文。done は、引き終わった印（アイコンのチェックと、読み上げ用の文）
-export type SeatInfo = { detail?: string; done?: boolean };
+export type SeatInfo = { detail?: string; done?: boolean; doneLabel?: string };
+
+const defaultDoneLabel = "引き終わった";
 
 // Tailwind は、組み立てた文字列のクラス名を拾えないため、すべて書き出す
 const avatarClass = {
@@ -31,7 +33,7 @@ function seatName(member: PotMemberView) {
   return `${member.isMe ? "あなた" : member.nickname}${member.isHost ? "（奉行）" : ""}`;
 }
 
-function DoneBadge() {
+function DoneBadge({ label }: { label: string }) {
   return (
     <span
       aria-hidden="true"
@@ -44,7 +46,7 @@ function DoneBadge() {
         stroke="currentColor"
         strokeWidth="2.5"
       >
-        <title>引き終わった</title>
+        <title>{label}</title>
         <path d="M3 8.5l3.2 3.2L13 5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </span>
@@ -61,6 +63,7 @@ function Seat({
   info: SeatInfo;
 }) {
   const side = position === "left" || position === "right";
+  const doneLabel = info.doneLabel ?? defaultDoneLabel;
   const color = member.isHost ? avatarClass.host : avatarClass[(member.seat % 4) as 1 | 2 | 3];
   return (
     <li
@@ -74,12 +77,12 @@ function Seat({
       >
         {firstGrapheme(member.nickname)}
       </span>
-      {info.done && <DoneBadge />}
+      {info.done && <DoneBadge label={doneLabel} />}
       <span
         className={`absolute left-1/2 -translate-x-1/2 text-xs text-panel-ink ${seatClass[position].label}`}
       >
         <span>{seatName(member)}</span>
-        {info.done && <span className="sr-only">、引き終わった</span>}
+        {info.done && <span className="sr-only">、{doneLabel}</span>}
         {info.detail !== undefined && (
           <span className={side ? "block text-panel-muted" : "ml-2"}>{info.detail}</span>
         )}

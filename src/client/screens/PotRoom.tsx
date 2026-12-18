@@ -8,7 +8,8 @@ export type PotRoomStage = "waiting" | "draw" | "simmer" | "result";
 
 // 接続前（view がない）を待合にするのは、読み込み中と、鍋が消えた（gone）ときの表示を、待合の画面が受け持っているため
 export function potRoomStage(view: PotView | undefined): PotRoomStage {
-  return view?.stage === "draw" ? "draw" : "waiting";
+  // 味付けの投票は、札を引く画面（S-05）の続き
+  return view?.stage === "draw" || view?.stage === "seasoning" ? "draw" : "waiting";
 }
 
 export function PotRoom({ stage }: { stage: PotRoomStage }) {

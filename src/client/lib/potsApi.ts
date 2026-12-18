@@ -2,6 +2,7 @@ import type { CardInput } from "../../shared/card.ts";
 import type { BringCardsInput, HandCardView, HandView } from "../../shared/pot-hand.ts";
 import type { InviteView, PotSettings } from "../../shared/pot-settings.ts";
 import type { PotView } from "../../shared/pot-view.ts";
+import type { SeasoningId } from "../../shared/seasoning.ts";
 
 export type OpenPotInput = PotSettings & { nickname?: string };
 
@@ -131,6 +132,18 @@ export async function drawCard(potId: string, position: number): Promise<void> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ position }),
+  });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+}
+
+// 成功しても本文がないのは、票の中身を、投票した本人にも返さないため
+export async function voteSeasoning(potId: string, seasoning: SeasoningId): Promise<void> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/seasoning-vote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ seasoning }),
   });
   if (!response.ok) {
     throw new PotsApiError(response.status);

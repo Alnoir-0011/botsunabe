@@ -29,6 +29,13 @@
       "when": 1797564587285,
       "tag": "0003_deep_maginty",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797576525122,
+      "tag": "0004_fresh_mojo",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,7 @@ import type { PotView } from "../../shared/pot-view.ts";
 import { FixedActionBar } from "../components/FixedActionBar.tsx";
 import { PotConnectionGate } from "../components/PotConnectionGate.tsx";
 import { PotTable } from "../components/PotTable.tsx";
+import { SeasoningVote } from "../components/SeasoningVote.tsx";
 import { Spinner } from "../components/Spinner.tsx";
 import { drawFailureMessage } from "../lib/drawFailureMessage.ts";
 import { usePotConnection } from "../lib/PotConnectionContext.ts";
@@ -12,7 +13,7 @@ import { useRetryWhenStuck } from "../lib/useRetryWhenStuck.ts";
 
 const unavailableMessage = "この鍋を表示できません。削除されたか、この端末は参加していません。";
 
-type DrawingView = Extract<PotView, { stage: "draw" }>;
+type DrawingView = Extract<PotView, { stage: "draw" | "seasoning" }>;
 
 // 選んでいる最中を全員に知らせる。つなぎ直したあとは新しい接続に印がないので、開き直したときにも送る。
 // 選ぶのをやめたとき（失敗で選び直すとき、画面を離れるとき）は、cleanup で下ろす
@@ -108,20 +109,28 @@ function FaceDownCards({ slotCount }: { slotCount: number }) {
 
 function Draw({ view }: { view: DrawingView }) {
   const { drawnCount, memberCount, hasDrawn, slotCount, seats } = view.draw;
-  const allDrawn = drawnCount >= memberCount;
   const seatOf = (seat: number) => seats.find((entry) => entry.seat === seat);
+  const seasoning = view.stage === "seasoning" ? view.seasoning : undefined;
+  const voteSeatOf = (seat: number) => seasoning?.seats.find((entry) => entry.seat === seat);
   return (
     <>
       <p className="mt-4 text-right text-sm text-ink/70">
         ラウンド {view.round.number} / {view.rounds}
       </p>
-      <p aria-live="polite" className="mt-1 text-right text-sm text-ink/70">
-        {drawnCount} / {memberCount}人が引き終わった
-      </p>
+      {seasoning?.decided == null && (
+        <p aria-live="polite" className="mt-1 text-right text-sm text-ink/70">
+          {seasoning === undefined
+            ? `${drawnCount} / ${memberCount}人が引き終わった`
+            : `${seasoning.votedCount} / ${seasoning.memberCount}人が投票した`}
+        </p>
+      )}
       <PotTable
         illustration="/draw-table.svg"
         members={view.members}
         seatInfo={(member) => {
+          if (seasoning !== undefined) {
+            return { done: voteSeatOf(member.seat)?.hasVoted ?? false, doneLabel: "投票した" };
+          }
           const entry = seatOf(member.seat);
           return {
             done: entry?.hasDrawn ?? false,
@@ -130,8 +139,8 @@ function Draw({ view }: { view: DrawingView }) {
           };
         }}
       />
-      {allDrawn ? (
-        <p className="mt-6">全員が引き終わりました。</p>
+      {seasoning !== undefined ? (
+        <SeasoningVote progress={seasoning} />
       ) : hasDrawn ? (
         <p className="mt-6">引きました。ほかの人を待っています。</p>
       ) : (
@@ -147,7 +156,9 @@ export function DrawScreen() {
     <>
       <h1 className="sr-only">札を引く</h1>
       <PotConnectionGate unavailableMessage={unavailableMessage}>
-        {(view) => (view.stage === "draw" ? <Draw view={view} /> : null)}
+        {(view) =>
+          view.stage === "draw" || view.stage === "seasoning" ? <Draw view={view} /> : null
+        }
       </PotConnectionGate>
     </>
   );

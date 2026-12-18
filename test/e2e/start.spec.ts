@@ -98,8 +98,8 @@ test.describe("札を引く", () => {
     await guest.page.getByRole("button", { name: "この札を引く" }).click();
 
     for (const screen of [page, guest.page]) {
-      await expect(screen.getByText("全員が引き終わりました。")).toBeVisible();
-      await expect(screen.getByText("2 / 2人が引き終わった")).toBeVisible();
+      await expect(screen.getByRole("heading", { name: "味付けを選ぶ" })).toBeVisible();
+      await expect(screen.getByText("0 / 2人が投票した")).toBeVisible();
     }
     await guest.context.close();
   });

@@ -104,6 +104,9 @@ export const round = sqliteTable(
     // 投票で決まるまで空。奉行が先に選ぶ方式にしないのは、札を引いた後に全員で決めるため
     seasoning: text("seasoning", { enum: seasoningIds }),
     status: text("status", { enum: roundStatuses }).notNull().default("drawing"),
+    // OpenAI へ送った回数。送る前に数えるのは、DO が再起動してアラームが再実行されても、1回の煮込みの上限（3回）を超えないため。
+    // CHECK 制約にしないのは、SQLite では制約の追加が表の作り直しになり、外部キーの cascade で、割り当てと票が消えるため（上限は Pot が守る）
+    simmerAttempts: integer("simmer_attempts").notNull().default(0),
   },
   (table) => [
     uniqueIndex("round_number_unique").on(table.number),
@@ -176,4 +179,25 @@ export const seasoningVote = sqliteTable(
     primaryKey({ columns: [table.roundId, table.memberId] }),
     check("seasoning_vote_values", sql`${table.seasoning} in (${sqlList(seasoningIds)})`),
   ],
+);
+
+// 一品は、実食（F-10）まで通信に載せない。card_usages は記録用で、プレイヤーには返さない。
+// 配列を JSON の文字列で持つのは、一品を1行で読み書きし、項目ごとの検索がないため
+export const dish = sqliteTable(
+  "dish",
+  {
+    id: text("id").primaryKey(),
+    roundId: text("round_id")
+      .notNull()
+      .references(() => round.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    tagline: text("tagline").notNull(),
+    concept: text("concept").notNull(),
+    cardUsages: text("card_usages").notNull(),
+    coreFeatures: text("core_features").notNull(),
+    yamiPoint: text("yami_point").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    model: text("model").notNull(),
+  },
+  (table) => [uniqueIndex("dish_round_unique").on(table.roundId)],
 );

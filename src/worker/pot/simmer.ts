@@ -1,0 +1,157 @@
+import OpenAI from "openai";
+import type { SeasoningId } from "../../shared/seasoning.ts";
+import {
+  type DishOutput,
+  dishJsonSchema,
+  dishSchema,
+  dishTexts,
+  publicDishTexts,
+} from "./dish-schema.ts";
+import { quotesCard } from "./quote-check.ts";
+import { buildSimmerPrompt, promptVersion, type SimmerCard } from "./simmer-prompt.ts";
+
+export const simmerModel = "gpt-6-luna";
+
+// 1回の煮込みで OpenAI へ送れる回数（最初の1回と、自動の再試行2回）
+export const maxSimmerAttempts = 3;
+
+export const simmerTimeoutMs = 60_000;
+
+// 失敗した試行のあとに空ける時間
+export const simmerRetryDelayMs = 5_000;
+
+// 試行を数える前後の保存が失敗したときの待ち。続けて鳴らさないための、長めの値
+export const simmerUnexpectedErrorDelayMs = 60_000;
+
+// 生成より短いのは、分類だけで、30秒の目安に足す時間を小さくするため
+const moderationTimeoutMs = 10_000;
+
+export type SimmerFailureKind =
+  | "request"
+  | "incomplete"
+  | "invalid"
+  | "cardUsageCount"
+  | "flagged"
+  | "cardsFlagged"
+  | "quote"
+  | "moderation";
+
+// メッセージを持たないのは、OpenAI のエラーや検査の失敗の文に、札の文が入りうるため。ログには種類だけを出す
+export class SimmerFailure extends Error {
+  constructor(readonly kind: SimmerFailureKind) {
+    super(kind);
+    this.name = "SimmerFailure";
+  }
+
+  // 札そのものが Moderation に引っかかったときは、やり直しても結果が変わらないため
+  get retryable(): boolean {
+    return this.kind !== "cardsFlagged";
+  }
+}
+
+export type GeneratedDish = {
+  dish: DishOutput;
+  model: string;
+  promptVersion: string;
+};
+
+type SimmerEnv = Pick<Env, "OPENAI_API_KEY" | "OPENAI_BASE_URL">;
+
+// 自動の再試行を SDK に任せない（maxRetries: 0）のは、再試行の回数を、鍋が数える試行（上限3回）にそろえるため。
+// SDK の再試行が重なると、1回の煮込みで、数えていない呼び出しが増える
+function createClient(env: SimmerEnv): OpenAI {
+  return new OpenAI({ apiKey: env.OPENAI_API_KEY, baseURL: env.OPENAI_BASE_URL, maxRetries: 0 });
+}
+
+async function requestDish(
+  client: OpenAI,
+  seasoning: SeasoningId,
+  cards: readonly SimmerCard[],
+): Promise<DishOutput> {
+  const prompt = buildSimmerPrompt(seasoning, cards);
+  let output: string;
+  try {
+    const response = await client.responses.create(
+      {
+        model: simmerModel,
+        instructions: prompt.instructions,
+        input: prompt.input,
+        reasoning: { effort: "low" },
+        // 保存しないのは、札の文を、OpenAI の側に残さないため
+        store: false,
+        text: {
+          format: { type: "json_schema", name: "dish", strict: true, schema: dishJsonSchema },
+        },
+      },
+      { timeout: simmerTimeoutMs },
+    );
+    if (response.status === "incomplete") {
+      throw new SimmerFailure("incomplete");
+    }
+    output = response.output_text;
+  } catch (error) {
+    throw error instanceof SimmerFailure ? error : new SimmerFailure("request");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    throw new SimmerFailure("invalid");
+  }
+  const result = dishSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new SimmerFailure("invalid");
+  }
+  if (result.data.card_usages.length !== cards.length) {
+    throw new SimmerFailure("cardUsageCount");
+  }
+  return result.data;
+}
+
+// 確認できなかったとき（通信の失敗を含む）も失敗にするのは、確認していないものを、生成にも全員の画面にも回さないため
+async function isFlagged(client: OpenAI, texts: string[]): Promise<boolean> {
+  try {
+    const moderation = await client.moderations.create(
+      { model: "omni-moderation-latest", input: texts },
+      { timeout: moderationTimeoutMs },
+    );
+    return moderation.results.some((result) => result.flagged);
+  } catch {
+    throw new SimmerFailure("moderation");
+  }
+}
+
+// 生成の前に札を確認するのは、Moderation が無料で、引っかかる札に生成の費用をかけないため。
+// 鍋が開けるのは未ログインでも誰でもなので、わざと引っかかる札で、生成を最大3回起こされるのを防ぐ
+async function ensureCardsAppropriate(client: OpenAI, cards: readonly SimmerCard[]): Promise<void> {
+  if (
+    await isFlagged(
+      client,
+      cards.flatMap(({ title, description, reason }) => [title, description, reason]),
+    )
+  ) {
+    throw new SimmerFailure("cardsFlagged");
+  }
+}
+
+async function ensureAppropriate(client: OpenAI, dish: DishOutput): Promise<void> {
+  if (await isFlagged(client, dishTexts(dish))) {
+    throw new SimmerFailure("flagged");
+  }
+}
+
+export async function generateDish(
+  env: SimmerEnv,
+  seasoning: SeasoningId,
+  cards: readonly SimmerCard[],
+): Promise<GeneratedDish> {
+  const client = createClient(env);
+  await ensureCardsAppropriate(client, cards);
+  const dish = await requestDish(client, seasoning, cards);
+  // 出力の Moderation より先に確かめるのは、原文を写した一品を、無駄に分類にかけないため
+  if (quotesCard(publicDishTexts(dish), cards)) {
+    throw new SimmerFailure("quote");
+  }
+  await ensureAppropriate(client, dish);
+  return { dish, model: simmerModel, promptVersion };
+}

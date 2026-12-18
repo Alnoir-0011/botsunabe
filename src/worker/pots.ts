@@ -392,6 +392,22 @@ export const pots = new Hono()
     const hand = await pot.getHand(await getCredential(c, potId));
     return hand ? c.json({ hand }) : notFound(c);
   })
+  .get("/:potId/used-card", limitReadRate, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const found = await pot.getUsedCard(await getCredential(c, potId));
+    switch (found.result) {
+      case "found":
+        return c.json({ used: found.used });
+      case "notFound":
+        return notFound(c);
+      case "notRevealed":
+        return conflict(c);
+    }
+  })
   .post("/:potId/hand", limitCardRate, limitHandBody, async (c) => {
     const potId = c.req.param("potId");
     const pot = findPot(potId);

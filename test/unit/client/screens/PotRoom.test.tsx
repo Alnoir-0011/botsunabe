@@ -16,7 +16,6 @@ describe("PotRoom", () => {
   it.each<[PotRoomStage, string]>([
     ["waiting", "待合"],
     ["draw", "札を引く"],
-    ["simmer", "煮込み・実食"],
     ["result", "結果"],
   ])("%s の段階では「%s」の画面を表示する", (stage, title) => {
     renderRoom(stage);
@@ -60,6 +59,42 @@ describe("potRoomStage", () => {
         round: { number: 1 },
         draw: { drawnCount: 2, memberCount: 2, hasDrawn: true, slotCount: 0, seats: [] },
         seasoning: { votedCount: 0, memberCount: 2, hasVoted: false, seats: [], decided: null },
+      }),
+      stage: "draw",
+    },
+    {
+      name: "味付けが決まって、煮込んでいる",
+      potView: view({
+        stage: "simmer",
+        round: { number: 1 },
+        draw: { drawnCount: 2, memberCount: 2, hasDrawn: true, slotCount: 0, seats: [] },
+        seasoning: {
+          votedCount: 2,
+          memberCount: 2,
+          hasVoted: true,
+          seats: [],
+          decided: { seasoning: "kids", lot: null, tally: [] },
+        },
+        simmer: { burnt: false },
+      }),
+      stage: "draw",
+    },
+    {
+      name: "実食",
+      potView: view({
+        stage: "reveal",
+        round: { number: 1 },
+        draw: { drawnCount: 2, memberCount: 2, hasDrawn: true, slotCount: 0, seats: [] },
+        seasoning: {
+          votedCount: 2,
+          memberCount: 2,
+          hasVoted: true,
+          seats: [],
+          decided: { seasoning: "kids", lot: null, tally: [] },
+        },
+        reveal: {
+          dish: { title: "一品", tagline: "", concept: "", coreFeatures: [], yamiPoint: "" },
+        },
       }),
       stage: "draw",
     },

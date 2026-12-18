@@ -1,8 +1,9 @@
 import { bindings, defineConfig, exports } from "cf/config";
+import { E2E_OPENAI_BASE_URL } from "./scripts/e2e-openai-stub.ts";
 import { LOCAL_D1_ID } from "./scripts/local-d1.ts";
 import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   worker: {
     name: "botsunabe",
     compatibilityDate: "2026-12-01",
@@ -48,6 +49,11 @@ export default defineConfig({
         namespace: "1006",
         simple: { limit: 30, period: 60 },
       }),
+      OPENAI_API_KEY: bindings.secret(),
+      // mode で切り替えるのは、.dev.vars.e2e では text の値を上書きできず、E2E の Worker が本物の OpenAI へ届くため
+      OPENAI_BASE_URL: bindings.text(
+        mode === "e2e" ? E2E_OPENAI_BASE_URL : "https://api.openai.com/v1",
+      ),
       BETTER_AUTH_SECRET: bindings.secret(),
       BETTER_AUTH_URL: bindings.secret(),
       GITHUB_CLIENT_ID: bindings.secret(),
@@ -59,4 +65,4 @@ export default defineConfig({
       Pot: exports.durableObject({ storage: "sqlite" }),
     },
   },
-});
+}));

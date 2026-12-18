@@ -1,5 +1,10 @@
 import type { CardInput } from "../../shared/card.ts";
-import type { BringCardsInput, HandCardView, HandView } from "../../shared/pot-hand.ts";
+import type {
+  BringCardsInput,
+  HandCardView,
+  HandView,
+  UsedCardView,
+} from "../../shared/pot-hand.ts";
 import type { InviteView, PotSettings } from "../../shared/pot-settings.ts";
 import type { PotView } from "../../shared/pot-view.ts";
 import type { SeasoningId } from "../../shared/seasoning.ts";
@@ -78,6 +83,15 @@ export async function fetchHand(potId: string, signal?: AbortSignal): Promise<Ha
   }
   const body: HandView = await response.json();
   return body.hand;
+}
+
+export async function fetchUsedCard(potId: string, signal?: AbortSignal): Promise<UsedCardView> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/used-card`, { signal });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+  const body: { used: UsedCardView } = await response.json();
+  return body.used;
 }
 
 export async function bringCards(potId: string, input: BringCardsInput): Promise<HandCardView[]> {

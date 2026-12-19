@@ -15,6 +15,13 @@
       "when": 1797093131214,
       "tag": "0001_white_kabuki",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797656476361,
+      "tag": "0002_far_red_wolf",
+      "breakpoints": true
     }
   ]
 }

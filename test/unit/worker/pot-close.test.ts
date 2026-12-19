@@ -16,7 +16,12 @@ import {
 } from "@test/worker/pot-game.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClosingStep } from "@/worker/pot/closing.ts";
-import { closeAfterAllLeftMs, closeRetryDelayMs, finishedTimeoutMs } from "@/worker/pot.ts";
+import {
+  closeAfterAllLeftMs,
+  closeGiveUpAfterMs,
+  closeRetryDelayMs,
+  finishedTimeoutMs,
+} from "@/worker/pot.ts";
 
 beforeEach(async () => {
   await env.DB.exec("DELETE FROM user");
@@ -32,7 +37,8 @@ const exists = async (pot: GamePot) =>
 const alarmAt = (pot: GamePot) =>
   runInDurableObject(stubOf(pot.potId), (_instance, state) => state.storage.getAlarm());
 
-const expire = (pot: GamePot) => sql(pot.potId, "UPDATE pot SET delete_at = 0");
+// 0 にしないのは、結果になった時刻（削除の期限の1時間前）が大昔になり、再試行を諦める期限（24時間）も過ぎてしまうため
+const expire = (pot: GamePot) => sql(pot.potId, "UPDATE pot SET delete_at = ?", Date.now() - 1);
 
 const ringAlarm = (pot: GamePot) => runDurableObjectAlarm(stubOf(pot.potId));
 
@@ -297,6 +303,50 @@ describe("閉じる前の処理", () => {
     await ringAlarm(pot);
 
     expect(after).not.toHaveBeenCalled();
+  });
+});
+
+describe("閉じる前の処理が失敗し続けたとき", () => {
+  // 結果になった時刻は、削除の期限の1時間前
+  const finishedAgo = (pot: GamePot, ago: number) =>
+    sql(pot.potId, "UPDATE pot SET delete_at = ?", Date.now() - ago + finishedTimeoutMs);
+
+  it("結果になってから24時間たっていたら、記録なしで削除する", async () => {
+    const pot = await finishedPot(2);
+    addClosingStep(async () => {
+      throw new Error("D1 に書けません");
+    });
+    await finishedAgo(pot, closeGiveUpAfterMs + 1000);
+
+    await ringAlarm(pot);
+
+    expect(await exists(pot)).toBe(false);
+  });
+
+  it("24時間に満たなければ、削除せず、再試行を待つ", async () => {
+    const pot = await finishedPot(2);
+    addClosingStep(async () => {
+      throw new Error("D1 に書けません");
+    });
+    await finishedAgo(pot, closeGiveUpAfterMs - 60 * 1000);
+    const before = Date.now();
+
+    await ringAlarm(pot);
+
+    expect(await exists(pot)).toBe(true);
+    expect(await alarmAt(pot)).toBeGreaterThanOrEqual(before + closeRetryDelayMs);
+  });
+
+  it("24時間たっていても、閉じる前の処理が成功すれば、普通に閉じる", async () => {
+    const pot = await finishedPot(2);
+    const step = vi.fn<ClosingStep>(async () => {});
+    addClosingStep(step);
+    await finishedAgo(pot, closeGiveUpAfterMs + 1000);
+
+    await ringAlarm(pot);
+
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(await exists(pot)).toBe(false);
   });
 });
 

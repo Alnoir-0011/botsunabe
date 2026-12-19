@@ -28,6 +28,7 @@ import { selectDrawableHandIds } from "./pot/drawable-hands.ts";
 import { parseClientMessage } from "./pot/messages.ts";
 import migrations from "./pot/migrations/migrations.js";
 import { randomInt } from "./pot/random.ts";
+import { recordPot } from "./pot/record-pot.ts";
 import * as schema from "./pot/schema.ts";
 import { shuffle } from "./pot/shuffle.ts";
 import {
@@ -60,6 +61,11 @@ export const closeAfterAllLeftMs = 5 * 60 * 1000;
 
 // 閉じる前の処理が失敗したとき、削除せずに、アラームでもう一度試すまでの時間
 export const closeRetryDelayMs = 5 * 60 * 1000;
+
+// 結果になってから、閉じる前の処理の再試行を諦めて、記録なしで削除するまでの時間。
+// 上限がないと、D1 の不整合などで失敗し続ける鍋が、5分おきにアラームを鳴らして DO に残り続け、費用の上限を守れないため。
+// 結果になった時点の書き込みが成功していれば、諦めた鍋も履歴に残る。残らないのは、その書き込みが失敗した分と、引き継ぎ（F-13）が足す分
+export const closeGiveUpAfterMs = 24 * 60 * 60 * 1000;
 
 // 接続が全部切れてから、サーバーが代わりに引くまでの時間（F-08）
 export const absentAfterMs = 90 * 1000;
@@ -875,14 +881,30 @@ export class Pot extends DurableObject<Env> {
       this.broadcast();
       await this.scheduleAlarmQuietly();
     }
+    if (result === "finished") {
+      // await するのは、書き込みの失敗をログに残すまでを、この呼び出しの中で終えるため。D1 が遅いと奉行の応答が待たされるが、
+      // waitUntil に回すと、DO が書き込みの途中で休止し、失敗を握りつぶしたまま気づけない恐れがある
+      await this.recordPotQuietly();
+    }
     return result;
+  }
+
+  // 結果になった時点で履歴に残すのは、閉じる（全員が離れて5分後など）まで待つと、結果画面から「履歴」へ移っても、鍋が載っていないため。
+  // 閉じる前の処理にも同じ書き込みを残すのは、結果のあとに引き継がれたゲストの分を足し、ここでの書き込みの失敗をやり直すため（書き込みは冪等）。
+  // 失敗しても 500 にしないのは、結果への遷移は確定済みで、再送が 409 になるため
+  private async recordPotQuietly(): Promise<void> {
+    try {
+      await recordPot({ env: this.env, potId: this.ctx.id.toString(), db: this.db });
+    } catch (error) {
+      console.error("record failed", error instanceof Error ? error.name : "unknown");
+    }
   }
 
   // 閉じる前の処理（鍋の記録、ゲストの引き継ぎ）を順に通してから、鍋のデータを削除する。
   // 呼ぶのは alarm だけで、同時に2回動くことはない。1つでも失敗したら例外を投げ、削除しない
   private async closePot(): Promise<void> {
     for (const step of closingSteps()) {
-      await step({ env: this.env, db: this.db });
+      await step({ env: this.env, potId: this.ctx.id.toString(), db: this.db });
     }
     await this.deleteEverything("closed");
     this.closeNotBefore = 0;
@@ -1854,7 +1876,7 @@ export class Pot extends DurableObject<Env> {
   }
 
   // 閉じる期限が来たか、全員が離れたときに閉じる。
-  // 失敗したら削除せず、あとで試し直す。再試行に上限がないのは、閉じる前の処理が空のうちは失敗しないため（上限は、失敗しうる処理を足すときに決める）
+  // 失敗したら削除せず、あとで試し直す。ただし、結果から closeGiveUpAfterMs たつと諦める（失敗し続ける鍋が、DO に残り続けないため）
   private async alarmFinished(pot: typeof schema.pot.$inferSelect, now: number): Promise<void> {
     this.markStaleMembersOffline(now);
     const members = this.db
@@ -1878,6 +1900,12 @@ export class Pot extends DurableObject<Env> {
       await this.closePot();
     } catch (error) {
       console.error("close failed", error instanceof Error ? error.name : "unknown");
+      // 結果になった時刻は、削除の期限（結果の1時間後）から求める。列を足さずに済むため
+      if (Date.now() >= pot.deleteAt - finishedTimeoutMs + closeGiveUpAfterMs) {
+        console.error("close gave up");
+        await this.deleteEverything("expired");
+        return;
+      }
       this.closeNotBefore = Date.now() + closeRetryDelayMs;
       await this.ctx.storage.setAlarm(this.closeNotBefore);
     }

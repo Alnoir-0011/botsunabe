@@ -1,5 +1,5 @@
 import { runInDurableObject } from "cloudflare:test";
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { origin } from "@test/worker/sign-in.ts";
 import { expect, vi } from "vitest";
 import type { PotView } from "@/shared/pot-view.ts";
@@ -61,16 +61,16 @@ function giveHands(potId: string, nickname: string, count: number) {
   });
 }
 
-type OpenOptions = { rounds?: number; drawnCards?: "keep" | "remove" };
+type OpenOptions = { rounds?: number; drawnCards?: "keep" | "remove"; handSize?: number };
 
 // 開始前の、手札をそろえたゲストだけの鍋
 export async function openedPot(
   capacity: number,
-  { rounds = 2, drawnCards = "keep" }: OpenOptions = {},
+  { rounds = 2, drawnCards = "keep", handSize: cardsPerMember = handSize }: OpenOptions = {},
 ): Promise<GamePot> {
   const opened = await request("/api/pots", {
     method: "POST",
-    body: { capacity, rounds, handSize, drawnCards, nickname: "奉行" },
+    body: { capacity, rounds, handSize: cardsPerMember, drawnCards, nickname: "奉行" },
   });
   const { potId } = await opened.json<{ potId: string }>();
   const host = { cookie: cookieOf(opened), nickname: "奉行" };
@@ -87,7 +87,7 @@ export async function openedPot(
     members.push({ cookie: cookieOf(response), nickname });
   }
   for (const member of members) {
-    await giveHands(potId, member.nickname, handSize);
+    await giveHands(potId, member.nickname, cardsPerMember);
   }
   return { potId, inviteToken, host, members };
 }
@@ -181,4 +181,27 @@ export function addClosingStep(...steps: ClosingStep[]): void {
 export function resetClosingSteps(): void {
   addedClosingSteps.splice(0);
   overrideClosingStepsForTest(undefined);
+}
+
+// 遊び終えたゲストの参加者を、ログインユーザーの参加者に差し替える（D1 にユーザーも作る）。
+// 差し替えたあとは、ゲストの Cookie で鍋を呼べない。閉じる前の処理を確かめる直前に使う
+export async function linkMembersToUsers(
+  pot: GamePot,
+  nicknames: string[] = pot.members.map((member) => member.nickname),
+): Promise<Map<string, string>> {
+  const userIds = new Map<string, string>();
+  for (const nickname of nicknames) {
+    const userId = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO user (id, name, email) VALUES (?, ?, ?)")
+      .bind(userId, nickname, `${userId}@example.com`)
+      .run();
+    await sql(
+      pot.potId,
+      "UPDATE member SET user_id = ?, guest_token_digest = NULL WHERE nickname = ?",
+      userId,
+      nickname,
+    );
+    userIds.set(nickname, userId);
+  }
+  return userIds;
 }

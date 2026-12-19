@@ -1,7 +1,9 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { runExpiredAlarm } from "@test/worker/expire-pot.ts";
-import { describe, expect, it } from "vitest";
+import { addClosingStep, resetClosingSteps } from "@test/worker/pot-game.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ClosingStep } from "@/worker/pot/closing.ts";
 import migrations from "@/worker/pot/migrations/migrations.js";
 import { digestGuestToken } from "@/worker/pot/tokens.ts";
 
@@ -33,6 +35,10 @@ describe("Pot のマイグレーション", () => {
 
     expect(applied).toEqual({ count: migrations.journal.entries.length });
   });
+});
+
+afterEach(() => {
+  resetClosingSteps();
 });
 
 describe("Pot を開く", () => {
@@ -143,12 +149,32 @@ describe("Pot を開く", () => {
     );
   });
 
-  it("終了した鍋は、アラームが鳴っても削除しない（鍋の記録を書き写す前に消えないようにする）", async () => {
+  it("終了した鍋は、期限が来たら、閉じる前の処理を通してから削除する", async () => {
     const stub = exports.Pot.getByName("alarm-finished");
     await stub.open({ inviteToken: "alarm-finished", settings, host });
     await runInDurableObject(stub, (_instance, state) =>
       state.storage.sql.exec("UPDATE pot SET status = 'finished'"),
     );
+    const step = vi.fn<ClosingStep>(async ({ db }) => {
+      expect(await db.query.pot.findMany()).toHaveLength(1);
+    });
+    addClosingStep(step);
+
+    await runExpiredAlarm(stub);
+
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(await potRows(stub)).toEqual({ count: 0 });
+  });
+
+  it("終了した鍋の閉じる前の処理が失敗したら、削除しない", async () => {
+    const stub = exports.Pot.getByName("alarm-finished-failing");
+    await stub.open({ inviteToken: "alarm-finished-failing", settings, host });
+    await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec("UPDATE pot SET status = 'finished'"),
+    );
+    addClosingStep(async () => {
+      throw new Error("失敗");
+    });
 
     await runExpiredAlarm(stub);
 

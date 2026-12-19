@@ -2,7 +2,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { origin } from "@test/worker/sign-in.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PotServerMessage } from "@/shared/pot-messages.ts";
+import type { PotStateMessage } from "@/shared/pot-messages.ts";
 import type { PotView } from "@/shared/pot-view.ts";
 import { absentAfterMs, staleAfterMs } from "@/worker/pot.ts";
 
@@ -192,7 +192,7 @@ async function connect(pot: Pot, who: Credential) {
     },
     lastView: () => {
       const last = received.at(-1);
-      return last ? (JSON.parse(last) as PotServerMessage).view : undefined;
+      return last ? (JSON.parse(last) as PotStateMessage).view : undefined;
     },
     settle,
   };

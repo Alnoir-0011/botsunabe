@@ -63,6 +63,17 @@ export type DishView = {
 // 割り当て（誰が誰の手札から引いたか）と、使われた札の中身は含めない。使われた札は、持ち主にだけ HTTP で返す
 export type RevealProgress = { dish: DishView };
 
+// 結果（S-07）の一覧に出す分だけ。構想などを含めないのは、状態の配信のたびに、全ラウンドの一品を全接続へ送り続けないため
+export type ResultDishView = Pick<DishView, "title" | "tagline">;
+
+// 結果（S-07）の1ラウンド分。dish が空なのは、煮込み直しでも焦げて、一品なしで確定したラウンド。
+// 割り当て、card_usages、札の中身は含めない
+export type RoundResultView = {
+  round: number;
+  seasoning: SeasoningId;
+  dish: ResultDishView | null;
+};
+
 // 割り当て（誰が誰の手札から引くか）は、どの段階でも含めない。実食でも、一品だけを公開し、割り当ては公開しないため
 export type PotProgress =
   | { stage: "waiting"; round: null }
@@ -88,7 +99,9 @@ export type PotProgress =
       draw: DrawProgress;
       seasoning: SeasoningProgress & { decided: DecidedSeasoning };
       reveal: RevealProgress;
-    };
+    }
+  // round は最終ラウンドの番号。results は全ラウンドを番号順に並べる
+  | { stage: "result"; round: { number: number }; results: RoundResultView[] };
 
 type PotViewBase = {
   capacity: number;

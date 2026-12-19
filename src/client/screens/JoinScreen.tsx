@@ -3,6 +3,7 @@ import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type SyntheticEvent, useState } from "react";
 import type { InviteView } from "../../shared/pot-settings.ts";
 import { parseUserName, type UserNameError } from "../../shared/user-name.ts";
+import { LegalConsentNote } from "../components/LegalConsentNote.tsx";
 import { LoginButtons } from "../components/LoginButtons.tsx";
 import { NicknameField } from "../components/NicknameField.tsx";
 import { Screen } from "../components/Screen.tsx";
@@ -126,6 +127,7 @@ function JoinForm({ invite, inviteToken }: { invite: InviteView; inviteToken: st
         />
       )}
       {failure !== undefined && <p role="alert">{failure}</p>}
+      <LegalConsentNote action="参加する" />
       <button type="submit" className={primaryButtonClass} disabled={submitted || !sessionChecked}>
         参加する
         {(submitted || !sessionChecked) && <Spinner />}

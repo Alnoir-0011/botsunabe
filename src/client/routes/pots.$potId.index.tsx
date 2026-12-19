@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { usePotConnection } from "../lib/PotConnectionContext.ts";
+import { pageHead } from "../lib/pageTitle.ts";
 import { PotRoom, potRoomStage } from "../screens/PotRoom.tsx";
 
 export const Route = createFileRoute("/pots/$potId/")({
+  head: () => pageHead("鍋の部屋"),
   component: PotRoomRoute,
 });
 

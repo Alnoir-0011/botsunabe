@@ -64,6 +64,25 @@ const nicknameInput = () => screen.queryByRole("textbox", { name: "ニックネ�
 
 const openCalls = () => calls.filter((call) => call.method === "POST");
 
+describe("S-02 没鍋を開く（規約への同意）", () => {
+  it("「鍋を開く」を押すと、利用規約とプライバシーポリシーに同意したものとみなす旨を、別のタブで開けるリンクつきで出す", async () => {
+    renderScreen();
+
+    const note = (await screen.findByText(/「鍋を開く」を押すと、/)).closest("p");
+
+    expect(note).toHaveTextContent(
+      "「鍋を開く」を押すと、利用規約とプライバシーポリシーに同意したものとみなします。",
+    );
+    expect(within(note as HTMLElement).getByRole("link", { name: "利用規約" })).toHaveAttribute(
+      "target",
+      "_blank",
+    );
+    expect(
+      within(note as HTMLElement).getByRole("link", { name: "プライバシーポリシー" }),
+    ).toHaveAttribute("href", "/privacy");
+  });
+});
+
 describe("S-02 没鍋を開く（設定）", () => {
   it("人数4、ラウンド数3、持ち込み枚数3、引かれた札を残す、を選んだ状態で開く", async () => {
     renderScreen();

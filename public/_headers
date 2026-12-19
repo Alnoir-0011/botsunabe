@@ -1,7 +1,21 @@
 /*
-  Content-Security-Policy: default-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://www.googletagmanager.com; connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com; img-src 'self' https://www.googletagmanager.com https://*.google-analytics.com; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: same-origin
   Cross-Origin-Opener-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+/join/*
+  X-Robots-Tag: noindex
+/pots/*
+  X-Robots-Tag: noindex
+/cards
+  X-Robots-Tag: noindex
+/history
+  X-Robots-Tag: noindex
+/history/*
+  X-Robots-Tag: noindex
+/settings
+  X-Robots-Tag: noindex
+/login
+  X-Robots-Tag: noindex

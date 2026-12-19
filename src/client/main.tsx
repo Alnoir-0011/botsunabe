@@ -6,6 +6,7 @@ import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { initAnalytics } from "./lib/analytics.ts";
 import { createAppRouter } from "./router.ts";
 
 const root = document.getElementById("root");
@@ -14,6 +15,7 @@ if (!root) {
 }
 
 const router = createAppRouter();
+initAnalytics(router, import.meta.env.VITE_GA_MEASUREMENT_ID);
 
 createRoot(root).render(
   <StrictMode>

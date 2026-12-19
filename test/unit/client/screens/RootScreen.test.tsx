@@ -68,6 +68,36 @@ describe("トップ", () => {
       expect(screen.queryByRole("link", { name: "札を見る" })).not.toBeInTheDocument();
       expect(screen.queryByRole("link", { name: "履歴を見る" })).not.toBeInTheDocument();
     });
+
+    it("利用規約とプライバシーポリシーへのリンクを、固定のバーの中の、ログインの案内の下に出す", async () => {
+      await renderTop();
+      const note = await screen.findByText("ログインすると、札を手札置き場に貯めておけます");
+
+      const links = screen.getByRole("navigation", { name: "規約とポリシー" });
+
+      expect(note.closest(".fixed")).toContainElement(links);
+      expect(note.compareDocumentPosition(links) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(within(links).getByRole("link", { name: "利用規約" })).toHaveAttribute(
+        "href",
+        "/terms",
+      );
+      expect(within(links).getByRole("link", { name: "プライバシーポリシー" })).toHaveAttribute(
+        "href",
+        "/privacy",
+      );
+    });
+
+    it("コピーライト表記を、プライバシーポリシーのリンクの右に、同じ行で出す", async () => {
+      await renderTop();
+      const copyright = await screen.findByText("© botsunabe");
+
+      const links = screen.getByRole("navigation", { name: "規約とポリシー" });
+
+      expect(copyright.parentElement).toContainElement(links);
+      expect(
+        links.compareDocumentPosition(copyright) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
   });
 
   describe("ログイン中", () => {

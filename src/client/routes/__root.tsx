@@ -1,5 +1,6 @@
-import { createRootRoute, Outlet } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Outlet } from "@tanstack/react-router";
 import { AppLayout } from "../components/AppLayout.tsx";
+import { siteName } from "../lib/pageTitle.ts";
 import { NotFoundScreen } from "../screens/NotFoundScreen.tsx";
 
 export const Route = createRootRoute({
@@ -20,10 +21,14 @@ export const Route = createRootRoute({
       : {}),
     ...(search.login === "success" ? { login: "success" as const } : {}),
   }),
+  head: () => ({ meta: [{ title: siteName }] }),
   component: () => (
-    <AppLayout>
-      <Outlet />
-    </AppLayout>
+    <>
+      <HeadContent />
+      <AppLayout>
+        <Outlet />
+      </AppLayout>
+    </>
   ),
   notFoundComponent: NotFoundScreen,
 });

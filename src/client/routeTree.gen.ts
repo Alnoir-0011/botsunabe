@@ -12,6 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AuthedCardsRouteImport } from './routes/_authed.cards'
 import { Route as AuthedSettingsRouteImport } from './routes/_authed.settings'
 import { Route as JoinInviteTokenRouteImport } from './routes/join.$inviteToken'
@@ -34,6 +36,16 @@ const AuthedRoute = AuthedRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthedCardsRoute = AuthedCardsRouteImport.update({
@@ -85,6 +97,8 @@ const PotsPotIdRegisterRoute = PotsPotIdRegisterRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/privacy': typeof PrivacyRoute
+  '/terms': typeof TermsRoute
   '/cards': typeof AuthedCardsRoute
   '/settings': typeof AuthedSettingsRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
@@ -98,6 +112,8 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/privacy': typeof PrivacyRoute
+  '/terms': typeof TermsRoute
   '/cards': typeof AuthedCardsRoute
   '/settings': typeof AuthedSettingsRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
@@ -112,6 +128,8 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_authed': typeof AuthedRouteWithChildren
   '/login': typeof LoginRoute
+  '/privacy': typeof PrivacyRoute
+  '/terms': typeof TermsRoute
   '/_authed/cards': typeof AuthedCardsRoute
   '/_authed/settings': typeof AuthedSettingsRoute
   '/join/$inviteToken': typeof JoinInviteTokenRoute
@@ -127,6 +145,8 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/privacy'
+    | '/terms'
     | '/cards'
     | '/settings'
     | '/join/$inviteToken'
@@ -140,6 +160,8 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/login'
+    | '/privacy'
+    | '/terms'
     | '/cards'
     | '/settings'
     | '/join/$inviteToken'
@@ -153,6 +175,8 @@ export interface FileRouteTypes {
     | '/'
     | '/_authed'
     | '/login'
+    | '/privacy'
+    | '/terms'
     | '/_authed/cards'
     | '/_authed/settings'
     | '/join/$inviteToken'
@@ -168,6 +192,8 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthedRoute: typeof AuthedRouteWithChildren
   LoginRoute: typeof LoginRoute
+  PrivacyRoute: typeof PrivacyRoute
+  TermsRoute: typeof TermsRoute
   JoinInviteTokenRoute: typeof JoinInviteTokenRoute
   PotsPotIdRoute: typeof PotsPotIdRouteWithChildren
   PotsNewRoute: typeof PotsNewRoute
@@ -194,6 +220,20 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authed/cards': {
@@ -297,6 +337,8 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthedRoute: AuthedRouteWithChildren,
   LoginRoute: LoginRoute,
+  PrivacyRoute: PrivacyRoute,
+  TermsRoute: TermsRoute,
   JoinInviteTokenRoute: JoinInviteTokenRoute,
   PotsPotIdRoute: PotsPotIdRouteWithChildren,
   PotsNewRoute: PotsNewRoute,

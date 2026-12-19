@@ -9,6 +9,8 @@ const publicPaths = [
   "/pots/new",
   "/pots/example",
   "/pots/example/register",
+  "/terms",
+  "/privacy",
   "/unknown",
 ];
 const protectedPaths = ["/cards", "/history", "/history/example", "/settings"];

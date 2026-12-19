@@ -214,3 +214,25 @@ describe("LoginButtons", () => {
     expect(screen.getByRole("button", { name: "GitHub でログイン" })).toBeEnabled();
   });
 });
+
+describe("LoginButtons の規約への案内", () => {
+  it("ログインすると、利用規約とプライバシーポリシーに同意したものとみなす旨を出す", () => {
+    render(<LoginButtons returnTo="/" />);
+
+    expect(screen.getByText(/ログインすると、/).closest("p")).toHaveTextContent(
+      "ログインすると、利用規約とプライバシーポリシーに同意したものとみなします。",
+    );
+  });
+
+  it("利用規約とプライバシーポリシーへのリンクを、別のタブで開く形で出す", () => {
+    render(<LoginButtons returnTo="/" />);
+
+    const terms = screen.getByRole("link", { name: "利用規約" });
+    const privacy = screen.getByRole("link", { name: "プライバシーポリシー" });
+
+    expect(terms).toHaveAttribute("href", "/terms");
+    expect(privacy).toHaveAttribute("href", "/privacy");
+    expect(terms).toHaveAttribute("target", "_blank");
+    expect(privacy).toHaveAttribute("target", "_blank");
+  });
+});

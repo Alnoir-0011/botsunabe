@@ -68,7 +68,7 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - 自分の Worker の Durable Object は `env` ではなく `ctx.exports.Pot` から使います。テストでは `import { exports } from "cloudflare:workers"` の `exports.Pot` を使います
 - `Env` の型は `cf workers types` が `.cloudflare/types/index.d.ts` に生成します。このファイルは Git に入れません。設定を変えたら `pnpm run typecheck` で作り直します
 - `cf` は 2026-12 時点でオープンベータで、仕様が変わることがあります。設定の書き方は記憶に頼らず、`node_modules/cf` の型定義か公式ドキュメントで確かめます
-- D1 の ID は、ローカル・テスト・E2E が `scripts/local-d1.ts` のローカル用の固定 UUID、本番（mode `production`）が `scripts/production-d1.ts` の `PRODUCTION_D1_ID` です。`cloudflare.config.ts` の `bindings.d1()` の `id` を mode で切り替えます。ローカルにマイグレーションを当てるスクリプト（`scripts/migrate-local-d1.ts`）はローカル用の値を読みます。本番の ID を分けるのは、ローカルの DB とテストの設定を、本番の ID に巻き込まないためです。本番の D1 とデプロイは「本番のインフラとデプロイ」の章です
+- D1 の ID は、ローカル・テスト・E2E が `scripts/local-d1.ts` のローカル用の固定 UUID、本番（mode `production`）が環境変数 `PRODUCTION_D1_ID`（`.secrets/production.env`。`terraform output d1_database_id` の値）です。`cloudflare.config.ts` の `bindings.d1()` の `id` を mode で切り替え、本番の ID が未設定なら、本番のビルドは失敗します。ローカルにマイグレーションを当てるスクリプト（`scripts/migrate-local-d1.ts`）はローカル用の値を読みます。本番の ID を分けるのは、ローカルの DB とテストの設定を、本番の ID に巻き込まないためです。D1 の ID は秘密ではありませんが、本番の変数を1か所にそろえるため、Git には入れません。本番の D1 とデプロイは「本番のインフラとデプロイ」の章です
 - Worker が処理する経路は、OAuth のコールバックや WebSocket も含めて、すべて `/api/` の下に置きます。`cloudflare.config.ts` の `runWorkerFirst` が `/api/*` だけなので、それ以外の経路は静的アセットが先に応答し、SPA の `index.html` が返ります
 - HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。静的アセットの `public/_headers` で付けます
 - `/api/` のレスポンスには、`src/worker/api-headers.ts` が `Cache-Control: no-store` と `X-Content-Type-Options: nosniff` を付けます（`_headers` は Worker のレスポンスにかからないため）
@@ -87,7 +87,7 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 | Workers Logs と Issues | `cloudflare.config.ts` の `observability` |
 
 - Worker 本体とシークレットを Terraform に載せないのは、`cloudflare_workers_script` と `cf deploy` が Worker の中身を取り合うことと、シークレットが state に平文で残るためです
-- `pnpm run deploy` は、本番の変数のファイル `.secrets/production.env`（Git に入れない）と、本番の D1 の ID を検査し（`scripts/deploy-env.ts`。未設定、`BETTER_AUTH_URL` と `VITE_SITE_URL` の不一致は止める。エラーに値は出さない）、`vite build --mode production` で必ず build し直し、本番の D1 にマイグレーションを当ててから、`cf deploy --prebuilt --mode production --secrets-file` を実行します。マイグレーションを先にするのは、追加だけの変更なら、前の版のコードが動いたまま済むためです。列の削除や名前の変更は、2回に分けてデプロイします
+- `pnpm run deploy` は、本番の変数のファイル `.secrets/production.env`（Git に入れない）を検査し（`scripts/deploy-env.ts`。未設定、`BETTER_AUTH_URL` と `VITE_SITE_URL` の不一致、`PRODUCTION_D1_ID` が UUID でないことは止める。エラーに値は出さない）、`vite build --mode production` で必ず build し直し、本番の D1 にマイグレーションを当ててから、`cf deploy --prebuilt --mode production --secrets-file` を実行します。マイグレーションを先にするのは、追加だけの変更なら、前の版のコードが動いたまま済むためです。列の削除や名前の変更は、2回に分けてデプロイします
 - シークレットのファイルは `.secrets/` に置きます。`.env` は開発用のもので、本番の値を混ぜません。`cf deploy --secrets-file` は、宣言されたキーだけをアップロードします
 - ログは Workers Logs で、呼び出しログ（`invocationLogs`）は切っています。呼び出しログはリクエストの URL を記録するため、経路に入る招待トークン（`/api/invites/<トークン>`）が残るためです。エラーと、アプリが出すログ（エラーの名前と Drizzle のクエリだけ）は残ります。デプロイしたあと、呼び出しログが切れているかを本番で確かめます
 - 通知は、予算アラート（Terraform の `billing_budget_alert`）と、支出アラート（`cf billing spend-policies`。Workers と Durable Objects）をメールで受けます。宛先は、Git に入れない `infra/terraform.tfvars` と、シェルの変数に置きます。Durable Objects の支出上限は 10 ドル、アラートは 5 ドルです。Workers には上限を付けません（上限に達すると API 全体が止まるため）。Worker のエラー率の通知（`workers_observability_alert`）は、絞り込み条件を確かめてから足します

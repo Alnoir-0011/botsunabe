@@ -33,7 +33,7 @@ terraform apply
 
 ファイルを使わず、`export CLOUDFLARE_API_TOKEN=<作ったトークン>` でシェルの環境変数に置いても構いません。
 
-4. `terraform output d1_database_id` の値を、`scripts/production-d1.ts` の `PRODUCTION_D1_ID` に写してコミットします。D1 の ID は秘密ではありません。
+4. `terraform output d1_database_id` の値を、手順3のファイルの `PRODUCTION_D1_ID` に写します。D1 の ID は秘密ではありませんが、本番の変数を1か所にそろえるため、Git には入れません。
 
 D1 は `prevent_destroy` を付けています。作り直すと中のデータが全部消えるためです。
 
@@ -56,10 +56,11 @@ GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
+PRODUCTION_D1_ID=<terraform output d1_database_id の値>
 VITE_SITE_URL=https://botsunabe.<アカウントのサブドメイン>.workers.dev
 ```
 
-`cf deploy --secrets-file` は、Worker が宣言したキーだけをアップロードします。`VITE_SITE_URL` は Worker の変数ではないので、アップロードされず、ビルドにだけ渡ります。
+`cf deploy --secrets-file` は、Worker が宣言したキーだけをアップロードします。`VITE_SITE_URL` と `PRODUCTION_D1_ID` は Worker のシークレットではないので、アップロードされません。`VITE_SITE_URL` はビルドに、`PRODUCTION_D1_ID` は `cloudflare.config.ts`（D1 の紐付け）と、マイグレーションに渡ります。
 
 ### 4. デプロイする
 
@@ -70,7 +71,7 @@ pnpm run deploy
 
 `pnpm run deploy` は、次の順に行います。`pnpm deploy`（pnpm の組み込みのコマンド）ではありません。
 
-1. 本番の D1 の ID と、変数のファイルを検査する（未設定や不一致は、ここで止まる）
+1. 変数のファイルを検査する（未設定、`BETTER_AUTH_URL` と `VITE_SITE_URL` の不一致、`PRODUCTION_D1_ID` が UUID でない、のどれかなら、ここで止まる）
 2. `vite build --mode production` で、必ず build し直す
 3. 本番の D1 にマイグレーションを当てる
 4. `cf deploy --prebuilt --mode production --secrets-file .secrets/production.env`

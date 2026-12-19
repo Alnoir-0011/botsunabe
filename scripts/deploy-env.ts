@@ -8,12 +8,16 @@ export const requiredProductionVariables = [
   "GITHUB_CLIENT_SECRET",
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
+  "PRODUCTION_D1_ID",
   "VITE_SITE_URL",
 ] as const;
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 変数の値は、エラーに含めない。シークレットが端末のログに残るため
 export function parseProductionVariables(variables: Record<string, string | undefined>): {
   siteUrl: string;
+  databaseId: string;
 } {
   const missing = requiredProductionVariables.filter((name) => !variables[name]);
   if (missing.length > 0) {
@@ -24,13 +28,11 @@ export function parseProductionVariables(variables: Record<string, string | unde
   if (variables.BETTER_AUTH_URL !== siteUrl) {
     throw new Error("BETTER_AUTH_URL と VITE_SITE_URL が同じオリジンではありません");
   }
-  return { siteUrl };
-}
-
-export function assertD1Provisioned(databaseId: string, unprovisionedId: string): void {
-  if (databaseId === unprovisionedId) {
+  const databaseId = variables.PRODUCTION_D1_ID ?? "";
+  if (!uuidPattern.test(databaseId)) {
     throw new Error(
-      "本番の D1 の ID が未設定です。infra/ で terraform apply し、scripts/production-d1.ts に写します",
+      "PRODUCTION_D1_ID が UUID ではありません（terraform output d1_database_id の値）",
     );
   }
+  return { siteUrl, databaseId };
 }

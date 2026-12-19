@@ -1,8 +1,17 @@
 import { bindings, defineConfig, exports } from "cf/config";
 import { E2E_OPENAI_BASE_URL } from "./scripts/e2e-openai-stub.ts";
 import { LOCAL_D1_ID } from "./scripts/local-d1.ts";
-import { PRODUCTION_D1_ID } from "./scripts/production-d1.ts";
 import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
+
+// 環境変数にするのは、本番の変数（.secrets/production.env）を1か所にそろえるため。
+// 未設定で本番のビルドを通さないのは、ローカル用の ID のまま本番へ上げないため
+function productionD1Id(): string {
+  const id = process.env.PRODUCTION_D1_ID;
+  if (!id) {
+    throw new Error("PRODUCTION_D1_ID が未設定です（.secrets/production.env）");
+  }
+  return id;
+}
 
 export default defineConfig(({ mode }) => ({
   worker: {
@@ -23,7 +32,7 @@ export default defineConfig(({ mode }) => ({
       // 名前だけで紐付けないのは、cf d1 migrations apply --local がローカルでも UUID を必須にするため
       DB: bindings.d1({
         name: "botsunabe",
-        id: mode === "production" ? PRODUCTION_D1_ID : LOCAL_D1_ID,
+        id: mode === "production" ? productionD1Id() : LOCAL_D1_ID,
       }),
       // Rate Limiting の期間は 10 秒か 60 秒だけ。IP ごとに数える（キーは呼び出し側で渡す）
       OPEN_POT_LIMITER: bindings.rateLimit({

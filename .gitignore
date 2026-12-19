@@ -22,3 +22,4 @@ infra/terraform.tfvars
 # cf deploy --secrets-file に渡す本番のシークレット。ディレクトリごとでなく中身を無視するのは、例のファイルだけ Git に入れるため
 .secrets/*
 !.secrets/production.env.example
+!.secrets/terraform.env.example

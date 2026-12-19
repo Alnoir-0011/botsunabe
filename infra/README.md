@@ -23,12 +23,15 @@ state はローカルのファイル（`infra/terraform.tfstate`）です。Git 
 3. 次を実行します。`plan` の結果を確かめてから `apply` します。
 
 ```sh
-export CLOUDFLARE_API_TOKEN=<作ったトークン>
+cp .secrets/terraform.env.example .secrets/terraform.env   # CLOUDFLARE_API_TOKEN を埋める（Git に入れない）
+set -a; . .secrets/terraform.env; set +a
 cd infra
 terraform init
 terraform plan
 terraform apply
 ```
+
+ファイルを使わず、`export CLOUDFLARE_API_TOKEN=<作ったトークン>` でシェルの環境変数に置いても構いません。
 
 4. `terraform output d1_database_id` の値を、`scripts/production-d1.ts` の `PRODUCTION_D1_ID` に写してコミットします。D1 の ID は秘密ではありません。
 

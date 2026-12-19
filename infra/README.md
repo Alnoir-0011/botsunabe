@@ -58,9 +58,22 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 PRODUCTION_D1_ID=<terraform output d1_database_id の値>
 VITE_SITE_URL=https://botsunabe.<アカウントのサブドメイン>.workers.dev
+VITE_GA_MEASUREMENT_ID=   # 任意。空なら GA を使わない
 ```
 
 `cf deploy --secrets-file` は、渡したファイルの全部のキーを、シークレットとしてアップロードします。そのため `pnpm run deploy` は、このファイルをそのまま渡さず、Worker のシークレットの7つだけを書いた一時ファイル（JSON。自分だけが読める一時ディレクトリに作り、終わったら消す）を渡します。`VITE_SITE_URL` はビルドに、`PRODUCTION_D1_ID` は `cloudflare.config.ts`（D1 の紐付け）と、マイグレーションに渡ります。初回のデプロイでは、この2つもシークレットとしてアップロードされました（Worker は使いません）。消すかは、運用の手順で決めます。
+
+### Google アナリティクス（GA4）を使うとき
+
+GA4 を使うときだけ、次を行います。使わない間は、`VITE_GA_MEASUREMENT_ID` を空にします（画面は、計測のスクリプトを読み込まず、通信もしません）。
+
+1. GA4 で、プロパティとウェブのデータストリームを作り、測定 ID（`G-` で始まる）を控えます。
+2. 管理画面で、次を設定します。コードでは防げません。
+   - 拡張計測機能の「ページの変化に基づくブラウザ履歴イベント」をオフにします。オンのままだと、招待トークンを含む生の URL で `page_view` が送られうるためです。
+   - Google シグナルをオフにします。
+   - データ保持を最短（2か月）にします。プライバシーポリシーが2か月と書いています。
+3. 測定 ID を `.secrets/production.env` の `VITE_GA_MEASUREMENT_ID` に書き、デプロイします。測定 ID は公開される値で、画面のバンドルに入ります（Worker のシークレットにはなりません）。
+4. 本番を開き、GA4 のリアルタイムで、`page_view` が届くことと、経路の型（`/join/:inviteToken` など）だけが記録され、招待トークンや鍋の ID が含まれないことを確かめます。
 
 ### 4. デプロイする
 

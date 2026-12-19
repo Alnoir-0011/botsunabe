@@ -19,7 +19,11 @@ function validVariables(): Record<string, string> {
 
 describe("本番の変数の検査", () => {
   it("すべてそろっていれば、公開するオリジンと D1 の ID を返す", () => {
-    expect(parseProductionVariables(validVariables())).toEqual({ siteUrl, databaseId });
+    expect(parseProductionVariables(validVariables())).toEqual({
+      siteUrl,
+      databaseId,
+      measurementId: "",
+    });
   });
 
   it.each(requiredProductionVariables)("%s が未設定なら、その名前を挙げて拒否する", (name) => {
@@ -58,6 +62,30 @@ describe("本番の変数の検査", () => {
   });
 });
 
+describe("GA4 の測定 ID", () => {
+  it("未設定でも受け付け、空として返す（GA を使わない公開）", () => {
+    expect(parseProductionVariables(validVariables()).measurementId).toBe("");
+  });
+
+  it("G- で始まる測定 ID を、そのまま返す", () => {
+    const variables = { ...validVariables(), VITE_GA_MEASUREMENT_ID: "G-ABC123DEF4" };
+
+    expect(parseProductionVariables(variables).measurementId).toBe("G-ABC123DEF4");
+  });
+
+  it.each([
+    ["Universal Analytics の ID", "UA-12345-1"],
+    ["前後に空白がある値", " G-ABC123DEF4 "],
+    ["小文字", "g-abc123def4"],
+    ["短すぎる値", "G-ABC"],
+  ])("測定 ID の形でない（%s）なら、値を含めずに拒否する", (_name, value) => {
+    const variables = { ...validVariables(), VITE_GA_MEASUREMENT_ID: value };
+
+    expect(() => parseProductionVariables(variables)).toThrow("VITE_GA_MEASUREMENT_ID");
+    expect(() => parseProductionVariables(variables)).not.toThrow(value.trim() || "x");
+  });
+});
+
 describe("Worker にアップロードするシークレットの選択", () => {
   it("ビルドと設定にだけ使う値（VITE_SITE_URL、PRODUCTION_D1_ID）を含めない", () => {
     expect(Object.keys(pickWorkerSecrets(validVariables()))).not.toEqual(
@@ -86,8 +114,13 @@ describe("Worker にアップロードするシークレットの選択", () => 
   });
 
   it("変数のファイルにあるそれ以外のキーを含めない", () => {
-    const secrets = pickWorkerSecrets({ ...validVariables(), UNRELATED: "x" });
+    const secrets = pickWorkerSecrets({
+      ...validVariables(),
+      UNRELATED: "x",
+      VITE_GA_MEASUREMENT_ID: "G-ABC123DEF4",
+    });
 
     expect(secrets).not.toHaveProperty("UNRELATED");
+    expect(secrets).not.toHaveProperty("VITE_GA_MEASUREMENT_ID");
   });
 });

@@ -25,12 +25,16 @@ export function pickWorkerSecrets(
   );
 }
 
+// GA4 の測定 ID（G- に英数字）。公開される値だが、打ち間違えると計測が黙って空になるため、形を検査する
+const measurementIdPattern = /^G-[A-Z0-9]{6,}$/;
+
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 変数の値は、エラーに含めない。シークレットが端末のログに残るため
 export function parseProductionVariables(variables: Record<string, string | undefined>): {
   siteUrl: string;
   databaseId: string;
+  measurementId: string;
 } {
   const missing = requiredProductionVariables.filter((name) => !variables[name]);
   if (missing.length > 0) {
@@ -47,5 +51,10 @@ export function parseProductionVariables(variables: Record<string, string | unde
       "PRODUCTION_D1_ID が UUID ではありません（terraform output d1_database_id の値）",
     );
   }
-  return { siteUrl, databaseId };
+  // 任意にするのは、GA を使わない公開もあるため。空のままなら、画面は計測のスクリプトを読み込まない
+  const measurementId = variables.VITE_GA_MEASUREMENT_ID ?? "";
+  if (measurementId !== "" && !measurementIdPattern.test(measurementId)) {
+    throw new Error("VITE_GA_MEASUREMENT_ID が測定 ID（G-XXXXXXXXXX）の形ではありません");
+  }
+  return { siteUrl, databaseId, measurementId };
 }

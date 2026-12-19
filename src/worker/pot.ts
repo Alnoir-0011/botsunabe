@@ -25,6 +25,7 @@ import { type SeasoningId, seasoningIds } from "../shared/seasoning.ts";
 import { closingSteps } from "./pot/closing.ts";
 import { pickDerangement } from "./pot/derangement.ts";
 import { selectDrawableHandIds } from "./pot/drawable-hands.ts";
+import { copyHandsToStash } from "./pot/handover.ts";
 import { parseClientMessage } from "./pot/messages.ts";
 import migrations from "./pot/migrations/migrations.js";
 import { randomInt } from "./pot/random.ts";
@@ -67,6 +68,9 @@ export const closeRetryDelayMs = 5 * 60 * 1000;
 // 結果になった時点の書き込みが成功していれば、諦めた鍋も履歴に残る。残らないのは、その書き込みが失敗した分と、引き継ぎ（F-13）が足す分
 export const closeGiveUpAfterMs = 24 * 60 * 60 * 1000;
 
+// 引き継ぎの最中にアラームが鳴ったとき、閉じる処理を延ばす時間
+export const claimInFlightRetryDelayMs = 1000;
+
 // 接続が全部切れてから、サーバーが代わりに引くまでの時間（F-08）
 export const absentAfterMs = 90 * 1000;
 
@@ -104,6 +108,19 @@ export type UsedCardResult =
   | { result: "found"; used: UsedCardView }
   | { result: "notFound" }
   | { result: "notRevealed" };
+
+export type HandoverResult =
+  | { result: "found"; titles: string[] }
+  | { result: "notFound" }
+  | { result: "notFinished" };
+
+export type ClaimGuestResult =
+  | { result: "claimed"; count: number }
+  | { result: "notFound" }
+  | { result: "notFinished" }
+  | { result: "alreadyMember" }
+  | { result: "conflict" }
+  | { result: "failed" };
 
 export type ResimmerResult = "started" | "notFound" | "forbidden" | "notResimmerable";
 
@@ -149,6 +166,11 @@ export class Pot extends DurableObject<Env> {
   // 閉じる前の処理が失敗したあとの待ち。メモリに持つのは、休止で消えても、待ちが短くなるだけで済むため（simmerNotBefore と同じ）。
   // 待ちを覚えるのは、離脱の印を付ける経路（markOffline）が scheduleAlarm を呼び、過去の期限へアラームを置き直して、再試行の間隔を縮めないため
   private closeNotBefore = 0;
+  // 引き継ぎの最中の参加者 ID とユーザー ID。D1 の書き込みを待つ間は、同じ DO の別の呼び出しが割り込めるため、
+  // 別のユーザーが同じゲストを引き継ぐ競合と、閉じる処理との競合を、メモリの印で防ぐ。休止で消えても、待ちの間は DO が起きているので足りる
+  private readonly claimsInFlight = new Map<string, string>();
+  // 閉じる処理の最中は、引き継ぎを受け付けない。D1 に札を書いたあとで、鍋が削除されるのを避けるため
+  private closing = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -208,12 +230,7 @@ export class Pot extends DurableObject<Env> {
   // ログイン中にゲストの Cookie へ落とさないのは、共用の端末に残った別人のゲストの Cookie で、その参加者として扱われるため。
   // ゲストの参加者とユーザーを結ぶ処理（F-13）は、この照合に頼らず、両方を明示的に受け取る専用の経路にする
   private async findMember(credential: PotCredential) {
-    // 閉じる期限を過ぎた結果の鍋に、参加者として入れないのは、閉じる前の処理が失敗し続けても、手札の中身が閲覧され続けないため
-    const pot = this.db
-      .select({ status: schema.pot.status, deleteAt: schema.pot.deleteAt })
-      .from(schema.pot)
-      .get();
-    if (pot?.status === "finished" && pot.deleteAt <= Date.now()) {
+    if (this.isClosingExpired()) {
       return undefined;
     }
     if (credential.userId !== undefined) {
@@ -226,10 +243,23 @@ export class Pot extends DurableObject<Env> {
     if (credential.guestToken === undefined) {
       return undefined;
     }
+    return this.findGuestMember(credential.guestToken);
+  }
+
+  // 閉じる期限を過ぎた結果の鍋に、参加者として入れないのは、閉じる前の処理が失敗し続けても、手札の中身が閲覧され続けないため
+  private isClosingExpired(): boolean {
+    const pot = this.db
+      .select({ status: schema.pot.status, deleteAt: schema.pot.deleteAt })
+      .from(schema.pot)
+      .get();
+    return pot?.status === "finished" && pot.deleteAt <= Date.now();
+  }
+
+  private async findGuestMember(guestToken: string) {
     return this.db
       .select()
       .from(schema.member)
-      .where(eq(schema.member.guestTokenDigest, await digestGuestToken(credential.guestToken)))
+      .where(eq(schema.member.guestTokenDigest, await digestGuestToken(guestToken)))
       .get();
   }
 
@@ -900,14 +930,18 @@ export class Pot extends DurableObject<Env> {
     }
   }
 
-  // 閉じる前の処理（鍋の記録、ゲストの引き継ぎ）を順に通してから、鍋のデータを削除する。
   // 呼ぶのは alarm だけで、同時に2回動くことはない。1つでも失敗したら例外を投げ、削除しない
   private async closePot(): Promise<void> {
-    for (const step of closingSteps()) {
-      await step({ env: this.env, potId: this.ctx.id.toString(), db: this.db });
+    this.closing = true;
+    try {
+      for (const step of closingSteps()) {
+        await step({ env: this.env, potId: this.ctx.id.toString(), db: this.db });
+      }
+      await this.deleteEverything("closed");
+      this.closeNotBefore = 0;
+    } finally {
+      this.closing = false;
     }
-    await this.deleteEverything("closed");
-    this.closeNotBefore = 0;
   }
 
   // 投票済みの確認を引き済みの確認より先にするのは、確定前の二重クリックの再送が、「投票済み」の 409 になるため。
@@ -1692,6 +1726,112 @@ export class Pot extends DurableObject<Env> {
       : { result: "notRevealed" };
   }
 
+  // ログイン中のセッションを見ないのは、ログイン後の S-08 でも、同じゲストの Cookie で、引き継ぐ前の札を見せるため。
+  // WebSocket に載せないのは、接続のときの1回の認証だけで、札の中身を流さないため
+  async getHandover(guestToken: string): Promise<HandoverResult> {
+    const member = this.isClosingExpired() ? undefined : await this.findGuestMember(guestToken);
+    if (!member) {
+      return { result: "notFound" };
+    }
+    if (
+      this.db.select({ status: schema.pot.status }).from(schema.pot).get()?.status !== "finished"
+    ) {
+      return { result: "notFinished" };
+    }
+    return { result: "found", titles: this.handsOf(member.id).map(({ title }) => title) };
+  }
+
+  // 引かれた札も引かれなかった札も、手札の行は消えていないので、すべて写す。
+  // 印を取るまでに await を挟まないのは、確認と印の間に別の呼び出しが入ると、同じゲストを2人のユーザーが引き継げるため。
+  // 差し替えのときに、ゲストのダイジェストで絞るのは、印がメモリだけで、休止で消えても、通るのを1回だけにするため
+  async claimGuest(input: { userId: string; guestToken: string }): Promise<ClaimGuestResult> {
+    const member = this.isClosingExpired()
+      ? undefined
+      : await this.findGuestMember(input.guestToken);
+    if (!member || this.closing) {
+      return { result: "notFound" };
+    }
+    if (
+      this.db.select({ status: schema.pot.status }).from(schema.pot).get()?.status !== "finished"
+    ) {
+      return { result: "notFinished" };
+    }
+    if (
+      this.claimsInFlight.has(member.id) ||
+      this.db
+        .select({ id: schema.member.id })
+        .from(schema.member)
+        .where(eq(schema.member.userId, input.userId))
+        .get()
+    ) {
+      return { result: "alreadyMember" };
+    }
+    this.claimsInFlight.set(member.id, input.userId);
+    try {
+      return await this.claimGuestMember(member, input.userId);
+    } finally {
+      this.claimsInFlight.delete(member.id);
+    }
+  }
+
+  private async claimGuestMember(member: Member, userId: string): Promise<ClaimGuestResult> {
+    const hands = this.handsOf(member.id);
+    // 例外にしないのは、DO の中で投げた例外が、呼び出し側とは別に、未処理のエラーとして記録され、
+    // Drizzle のエラーのメッセージに含まれる札の文が、ログに出るため。出すのは、エラーの名前だけにする
+    try {
+      if ((await copyHandsToStash(this.env, userId, hands)) === "conflict") {
+        return { result: "conflict" };
+      }
+    } catch (error) {
+      console.error("handover failed", error instanceof Error ? error.name : "unknown");
+      return { result: "failed" };
+    }
+    const result = this.ctx.storage.transactionSync((): ClaimGuestResult => {
+      const taken = this.db
+        .select({ id: schema.member.id })
+        .from(schema.member)
+        .where(eq(schema.member.userId, userId))
+        .get();
+      if (taken) {
+        return { result: "alreadyMember" };
+      }
+      const updated = this.db
+        .update(schema.member)
+        .set({ userId, guestTokenDigest: null })
+        .where(
+          and(
+            eq(schema.member.id, member.id),
+            isNotNull(schema.member.guestTokenDigest),
+            eq(schema.member.guestTokenDigest, member.guestTokenDigest ?? ""),
+          ),
+        )
+        .returning({ id: schema.member.id })
+        .all();
+      return updated.length === 1
+        ? { result: "claimed", count: hands.length }
+        : { result: "notFound" };
+    });
+    if (result.result === "claimed") {
+      // 失敗しても引き継ぎを成功にするのは、札は手札置き場に入っていて、閉じるときの記録が同じ書き込みをやり直すため
+      await this.recordPotQuietly();
+    }
+    return result;
+  }
+
+  private handsOf(memberId: string) {
+    return this.db
+      .select({
+        id: schema.hand.id,
+        title: schema.hand.title,
+        description: schema.hand.description,
+        reason: schema.hand.reason,
+      })
+      .from(schema.hand)
+      .where(eq(schema.hand.memberId, memberId))
+      .orderBy(sql`rowid`)
+      .all();
+  }
+
   // 引かれた札の中身を、名前なしで集める。参加者の表は読まない（AI に札の主の名前を送らないため）
   private drawnCardsOf(roundId: string): SimmerCard[] {
     return this.db
@@ -1894,6 +2034,11 @@ export class Pot extends DurableObject<Env> {
     // 待ちの途中で鳴ったときに閉じないのは、失敗した直後に、ほかの経路のアラームが、再試行の間隔を縮めないため
     if ((now < pot.deleteAt && !everyoneLeft) || now < this.closeNotBefore) {
       await this.scheduleAlarm();
+      return;
+    }
+    // 引き継ぎの最中に閉じないのは、D1 に札を書いたあとで鍋が削除され、引き継ぎが失敗に見えるため
+    if (this.claimsInFlight.size > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + claimInFlightRetryDelayMs);
       return;
     }
     try {

@@ -5,6 +5,7 @@ import { FixedActionBar } from "../components/FixedActionBar.tsx";
 import { PotConnectionGate } from "../components/PotConnectionGate.tsx";
 import { UsedCard } from "../components/UsedCard.tsx";
 import { authClient } from "../lib/authClient.ts";
+import { usePotConnection } from "../lib/PotConnectionContext.ts";
 
 type ResultView = Extract<PotView, { stage: "result" }>;
 
@@ -14,11 +15,21 @@ const unavailableMessage = "この鍋を表示できません。削除された�
 // 履歴をログイン中だけにするのは、履歴が、ログインユーザーの参加記録だから（ゲストには、トップへだけ）
 function LeaveBar() {
   const { data: session } = authClient.useSession();
+  const { potId } = usePotConnection();
   return (
     <>
-      <div className="h-32" aria-hidden="true" />
+      <div className={session?.user ? "h-32" : "h-48"} aria-hidden="true" />
       <FixedActionBar>
         <p className="mb-2 text-sm text-ink/70">全員がこの画面を離れると、鍋は閉じます。</p>
+        {!session?.user && (
+          <Link
+            to="/pots/$potId/register"
+            params={{ potId }}
+            className="mb-3 block rounded-2xl border-2 border-accent py-3 text-center text-lg font-bold hover:bg-accent/10"
+          >
+            札を持ち帰る
+          </Link>
+        )}
         <div className="flex gap-3">
           <Link
             to="/"

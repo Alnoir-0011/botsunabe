@@ -57,7 +57,7 @@ const hostView: HostView = {
 // Link を使うので、最小のルーターで包む。移動先を実アプリの経路にするのは、Link の to が経路で型付けされているため
 async function renderResult(view: MemberView | HostView, status: "open" | "closed" = "open") {
   const rootRoute = createRootRoute({ component: () => <PotRoom stage="result" /> });
-  const routes = ["/", "/history", "/cards"].map((path) =>
+  const routes = ["/", "/history", "/cards", "/pots/$potId/register"].map((path) =>
     createRoute({ getParentRoute: () => rootRoute, path, component: () => null }),
   );
   const router = createRouter({
@@ -162,6 +162,22 @@ describe("結果の画面から離れる", () => {
     act(() => logInAs("太郎"));
 
     expect(await screen.findByRole("link", { name: "履歴" })).toBeInTheDocument();
+  });
+
+  it("ゲストにだけ「札を持ち帰る」を出し、押すと S-08 へ移る", async () => {
+    const router = await renderResult(memberView);
+
+    await act(async () => screen.getByRole("link", { name: "札を持ち帰る" }).click());
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/pots/pot-1/register"));
+  });
+
+  it("ログイン中には「札を持ち帰る」を出さない", async () => {
+    logInAs("太郎");
+
+    await renderResult(memberView);
+
+    expect(screen.queryByRole("link", { name: "札を持ち帰る" })).not.toBeInTheDocument();
   });
 
   it("「トップへ」でトップへ、「履歴」で履歴へ移る", async () => {

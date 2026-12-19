@@ -22,6 +22,19 @@ describe("LoginButtons", () => {
     });
   });
 
+  it("skipWelcome のときは、新規ユーザーも設定画面を経由せず、戻り先へ直接戻す", () => {
+    render(<LoginButtons returnTo="/pots/example/register" skipWelcome />);
+
+    fireEvent.click(screen.getByRole("button", { name: "GitHub でログイン" }));
+
+    expect(authClient.signIn.social).toHaveBeenCalledWith({
+      provider: "github",
+      callbackURL: "/pots/example/register?login=success",
+      errorCallbackURL: "/login?returnTo=%2Fpots%2Fexample%2Fregister",
+      newUserCallbackURL: "/pots/example/register?login=success",
+    });
+  });
+
   it("戻り先にすでに検索パラメーターがあるときは、「&」でつないでログイン成功の目印を付ける", () => {
     render(<LoginButtons returnTo="/a?b=1" />);
 

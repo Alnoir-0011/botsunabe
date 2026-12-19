@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 260" width="700" height="260">
+  <title>札を手札置き場へ引き継ぐイラスト</title>
+  <g transform="rotate(-8 190 150)">
+    <rect x="95" y="55" width="100" height="140" rx="10" fill="#f3ece3"/>
+    <rect x="115" y="85" width="62" height="9" rx="4.5" fill="#b9a995"/>
+    <rect x="115" y="108" width="40" height="9" rx="4.5" fill="#d3c8ba"/>
+  </g>
+  <g transform="rotate(4 240 150)">
+    <rect x="195" y="60" width="100" height="140" rx="10" fill="#f3ece3"/>
+    <rect x="215" y="90" width="62" height="9" rx="4.5" fill="#b9a995"/>
+    <rect x="215" y="113" width="40" height="9" rx="4.5" fill="#d3c8ba"/>
+  </g>
+  <path d="M335 130 H435" stroke="#e8763a" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <path d="M410 100 L440 130 L410 160" stroke="#e8763a" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <rect x="465" y="80" width="170" height="122" rx="14" fill="#8b5a36"/>
+  <rect x="465" y="80" width="170" height="30" rx="14" fill="#a8704a"/>
+  <rect x="525" y="125" width="52" height="14" rx="7" fill="#d9a86c"/>
+</svg>

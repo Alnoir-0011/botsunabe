@@ -1,6 +1,6 @@
 import {
   type PotClientMessage,
-  type PotServerMessage,
+  type PotStateMessage,
   pingIntervalMs,
   pingMessage,
   pongMessage,
@@ -9,7 +9,8 @@ import {
 import type { PotView } from "../../shared/pot-view.ts";
 import { fetchPotView, PotsApiError } from "./potsApi.ts";
 
-export type PotConnectionStatus = "connecting" | "open" | "reconnecting" | "gone";
+// closed（閉じる処理を終えた鍋）を gone（削除された、参加していない）と分けるのは、閉じた鍋を「表示できません」と見せず、つなぎ直しもしないため
+export type PotConnectionStatus = "connecting" | "open" | "reconnecting" | "gone" | "closed";
 
 type Handlers = {
   onView: (view: PotView) => void;
@@ -41,7 +42,13 @@ async function isGone(potId: string) {
   }
 }
 
-function isStateMessage(value: unknown): value is PotServerMessage {
+function isClosedMessage(value: unknown): boolean {
+  return (
+    typeof value === "object" && value !== null && (value as { type?: unknown }).type === "closed"
+  );
+}
+
+function isStateMessage(value: unknown): value is PotStateMessage {
   if (typeof value !== "object" || value === null) {
     return false;
   }
@@ -62,6 +69,7 @@ export function connectPot(potId: string, { onView, onStatus }: Handlers): PotSo
   let socket: WebSocket | undefined;
   let attempt = 0;
   let everOpened = false;
+  let closed = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let pingTimer: ReturnType<typeof setInterval> | undefined;
   let pongTimer: ReturnType<typeof setTimeout> | undefined;
@@ -100,7 +108,7 @@ export function connectPot(potId: string, { onView, onStatus }: Handlers): PotSo
 
   async function handleClosed(opened: boolean) {
     clearHeartbeat();
-    if (stopped) {
+    if (stopped || closed) {
       return;
     }
     // つながらなかったときだけ確かめるのは、つながったあとの切断は、普通の回線の切断が多いため
@@ -141,6 +149,12 @@ export function connectPot(potId: string, { onView, onStatus }: Handlers): PotSo
       try {
         message = JSON.parse(String(event.data));
       } catch {
+        return;
+      }
+      if (isClosedMessage(message)) {
+        // 閉じたあとの切断で、つなぎ直さないための印。サーバーは、このあと接続を閉じる
+        closed = true;
+        onStatus("closed");
         return;
       }
       if (isStateMessage(message)) {

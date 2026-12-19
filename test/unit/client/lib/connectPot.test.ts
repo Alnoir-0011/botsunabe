@@ -254,6 +254,50 @@ describe("再接続", () => {
   });
 });
 
+describe("鍋が閉じたとき", () => {
+  it("closed を受け取ったら closed にし、そのあとの切断では、つなぎ直さない", async () => {
+    start();
+    const first = FakeWebSocket.latest;
+    first.open();
+
+    first.receive({ type: "closed" });
+    first.serverClose();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(currentStatus()).toBe("closed");
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(views).toEqual([]);
+  });
+
+  it("閉じたあとは、タブが見えるようになっても、回線が戻っても、つなぎ直さない", async () => {
+    start();
+    FakeWebSocket.latest.open();
+    FakeWebSocket.latest.receive({ type: "closed" });
+    FakeWebSocket.latest.serverClose();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(currentStatus()).toBe("closed");
+  });
+
+  it("閉じたあとは、鍋が消えたかの確認（GET）もしない", async () => {
+    const fetchMock = vi.fn(async () => potResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    start();
+    FakeWebSocket.latest.open();
+
+    FakeWebSocket.latest.receive({ type: "closed" });
+    FakeWebSocket.latest.serverClose();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("接続の見張り", () => {
   it("25秒ごとに ping を送る", async () => {
     start();

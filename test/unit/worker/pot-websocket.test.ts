@@ -3,7 +3,7 @@ import { env, exports } from "cloudflare:workers";
 import { runExpiredAlarm } from "@test/worker/expire-pot.ts";
 import { origin, signIn } from "@test/worker/sign-in.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PotServerMessage } from "@/shared/pot-messages.ts";
+import type { PotStateMessage } from "@/shared/pot-messages.ts";
 
 const settings = { capacity: 4, rounds: 3, handSize: 3, drawnCards: "keep" };
 
@@ -116,8 +116,8 @@ async function connect(potId: string, options: ConnectOptions = {}) {
     ws,
     nextText,
     drain,
-    next: async () => JSON.parse(await nextText()) as PotServerMessage,
-    nextView: async () => (JSON.parse(await nextText()) as PotServerMessage).view,
+    next: async () => JSON.parse(await nextText()) as PotStateMessage,
+    nextView: async () => (JSON.parse(await nextText()) as PotStateMessage).view,
     closeCode: () =>
       new Promise<number>((resolve, reject) => {
         if (closed) {
@@ -560,7 +560,7 @@ describe("秘匿性", () => {
       expect(text).not.toContain("description");
       expect(text).not.toContain("reason");
     }
-    const last = JSON.parse(guestTexts.at(-1) ?? "{}") as PotServerMessage;
+    const last = JSON.parse(guestTexts.at(-1) ?? "{}") as PotStateMessage;
     expect(last.view.members.map((member) => member.handCount)).toEqual([1, 2]);
   });
 
@@ -583,7 +583,7 @@ describe("秘匿性", () => {
     for (const text of texts) {
       expect(text).not.toContain("秘密");
     }
-    const last = JSON.parse(texts.at(-1) ?? "{}") as PotServerMessage;
+    const last = JSON.parse(texts.at(-1) ?? "{}") as PotStateMessage;
     expect(last.view.members.map((member) => member.handCount)).toEqual([0, 1]);
   });
 
@@ -641,7 +641,7 @@ describe("秘匿性", () => {
     )) as { id: string; drawer_id: string; drawee_id: string }[];
     expect(rows).toHaveLength(4);
     const secrets = rows.flatMap((row) => [row.id, row.drawer_id, row.drawee_id]);
-    const lastViews: PotServerMessage["view"][] = [];
+    const lastViews: PotStateMessage["view"][] = [];
     for (const socket of sockets) {
       const texts = await socket.drain();
       expect(texts.length).toBeGreaterThan(0);
@@ -651,7 +651,7 @@ describe("秘匿性", () => {
         }
         expect(text).not.toMatch(/drawer|drawee|assignment/i);
       }
-      lastViews.push((JSON.parse(texts.at(-1) ?? "{}") as PotServerMessage).view);
+      lastViews.push((JSON.parse(texts.at(-1) ?? "{}") as PotStateMessage).view);
     }
     // 奉行を含めて比べるのは、席番号や名前の形で、特定の人のビューにだけ割り当てが混ざる回帰も検出するため
     const common = lastViews.map((view) => {

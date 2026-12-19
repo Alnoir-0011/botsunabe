@@ -235,7 +235,7 @@ describe("焦げと煮込み直し（S-06）", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("煮込み直しても、うまく煮込めませんでした");
     expect(screen.getByText("このラウンドは、一品なしで進みます。")).toBeInTheDocument();
     expect(resimmerButton()).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "次のラウンドへ" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "次のラウンドへ" })).toBeEnabled();
 
     host.unmount();
     renderWithPotConnection(<DrawScreen />, { view: simmering(kidsWon, true, true) });
@@ -370,14 +370,30 @@ describe("実食の画面（S-06）", () => {
     },
   );
 
-  it("奉行にだけ、押せない「次のラウンドへ」を出す", () => {
+  it("奉行にだけ、「次のラウンドへ」を出す", () => {
     vi.stubGlobal("fetch", async () => usedCardResponse());
     const host = renderWithPotConnection(<DrawScreen />, { view: revealedHost(kidsWon) });
 
-    expect(screen.getByRole("button", { name: "次のラウンドへ" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "次のラウンドへ" })).toBeEnabled();
 
     host.unmount();
     renderWithPotConnection(<DrawScreen />, { view: revealed(kidsWon) });
+    expect(screen.queryByRole("button", { name: "次のラウンドへ" })).not.toBeInTheDocument();
+  });
+
+  it("最終ラウンドでは、奉行のボタンが「結果を見る」になる", () => {
+    vi.stubGlobal("fetch", async () => usedCardResponse());
+    const finalRound: HostView = {
+      ...base,
+      round: { number: 3 },
+      role: "host",
+      drawnCards: "keep",
+      inviteToken: "invite-token_1",
+      ...revealFields(kidsWon),
+    };
+    renderWithPotConnection(<DrawScreen />, { view: finalRound });
+
+    expect(screen.getByRole("button", { name: "結果を見る" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "次のラウンドへ" })).not.toBeInTheDocument();
   });
 

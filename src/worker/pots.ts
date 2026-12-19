@@ -402,6 +402,27 @@ export const pots = new Hono()
         return conflict(c);
     }
   })
+  // 最終ラウンドのあとは、新しいラウンドでなく結果に移る。どちらも 204 で、画面は配信された状態で切り替わる。
+  // 409 の理由（実食前、投票中、すでに進めた）を分けないのは、開始と引く操作の 409 と同じ方針
+  .post("/:potId/next-round", limitPotActionRate, limitActionBody, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const result = await pot.nextRound(await getCredential(c, potId));
+    switch (result) {
+      case "advanced":
+      case "finished":
+        return c.body(null, 204);
+      case "notFound":
+        return notFound(c);
+      case "forbidden":
+        return forbidden(c);
+      case "notAdvanceable":
+        return conflict(c);
+    }
+  })
   .get("/:potId/hand", limitReadRate, async (c) => {
     const potId = c.req.param("potId");
     const pot = findPot(potId);

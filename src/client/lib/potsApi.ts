@@ -140,6 +140,15 @@ export async function startPot(potId: string): Promise<void> {
   }
 }
 
+export async function nextRoundPot(potId: string): Promise<void> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/next-round`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+}
+
 export async function resimmerPot(potId: string): Promise<void> {
   const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/resimmer`, {
     method: "POST",

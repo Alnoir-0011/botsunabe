@@ -76,7 +76,15 @@ function Simmering({ resimmered }: { resimmered: boolean }) {
   );
 }
 
-function Burnt({ resimmered, isHost }: { resimmered: boolean; isHost: boolean }) {
+function Burnt({
+  resimmered,
+  isHost,
+  isFinal,
+}: {
+  resimmered: boolean;
+  isHost: boolean;
+  isFinal: boolean;
+}) {
   if (resimmered) {
     return (
       <>
@@ -84,7 +92,7 @@ function Burnt({ resimmered, isHost }: { resimmered: boolean; isHost: boolean })
           煮込み直しても、うまく煮込めませんでした。
         </p>
         <p className="mt-2 text-center text-sm text-ink/70">このラウンドは、一品なしで進みます。</p>
-        {isHost && <NextRoundBar />}
+        {isHost && <NextRoundBar isFinal={isFinal} />}
       </>
     );
   }
@@ -117,7 +125,11 @@ export function SimmerScreen({ view }: { view: SimmerView }) {
         />
       </div>
       {simmer.burnt ? (
-        <Burnt resimmered={simmer.resimmered} isHost={role === "host"} />
+        <Burnt
+          resimmered={simmer.resimmered}
+          isHost={role === "host"}
+          isFinal={round.number === rounds}
+        />
       ) : (
         <Simmering resimmered={simmer.resimmered} />
       )}

@@ -14,7 +14,9 @@ export function potRoomStage(view: PotView | undefined): PotRoomStage {
     view?.stage === "simmer" ||
     view?.stage === "reveal"
     ? "draw"
-    : "waiting";
+    : view?.stage === "result"
+      ? "result"
+      : "waiting";
 }
 
 export function PotRoom({ stage }: { stage: PotRoomStage }) {

@@ -13,13 +13,16 @@ import {
   waitingTimeoutMinutes,
 } from "../shared/pot-settings.ts";
 import type {
+  DishView,
   DrawProgress,
   PotProgress,
   PotView,
   RevealProgress,
+  RoundResultView,
   SeasoningProgress,
 } from "../shared/pot-view.ts";
 import { type SeasoningId, seasoningIds } from "../shared/seasoning.ts";
+import { closingSteps } from "./pot/closing.ts";
 import { pickDerangement } from "./pot/derangement.ts";
 import { selectDrawableHandIds } from "./pot/drawable-hands.ts";
 import { parseClientMessage } from "./pot/messages.ts";
@@ -42,9 +45,21 @@ import { digestGuestToken, sameToken } from "./pot/tokens.ts";
 // 開始されない鍋を放置しないための期限。参加や操作では延ばさない
 export const waitingTimeoutMs = waitingTimeoutMinutes * 60 * 1000;
 
-// 鍋を閉じる処理（#16）ができるまでの暫定の上限。ゲストの Cookie（24時間）が切れると、その鍋に戻れる人がいなくなるため、それに合わせる。
-// 開始しただけで消えない鍋を、未ログインで増やせると、DO と全員の札の中身が残り続けるため
+// 開始した鍋の上限。ゲストの Cookie（24時間）が切れると、その鍋に戻れる人がいなくなるため、それに合わせる。
+// 開始しただけで消えない鍋を、未ログインで増やせると、DO と全員の札の中身が残り続けるため。
+// この期限で消えるのは、結果に届かなかった鍋で、記録は作らない
 export const playingTimeoutMs = 24 * 60 * 60 * 1000;
+
+// 結果（S-07）になってから、鍋を閉じるまでの時間。接続だけが残る鍋を、DO に残し続けないため。
+// 期限が来たら、閉じる前の処理を通してから削除する
+export const finishedTimeoutMs = 60 * 60 * 1000;
+
+// 結果の鍋で、全員の接続が切れてから閉じるまでの時間。再読み込みで閉じないことに加え、
+// ゲストが OAuth でログインしに行って戻るまで（S-08）の間、接続が切れても、引き継ぎの前に閉じないための長さ
+export const closeAfterAllLeftMs = 5 * 60 * 1000;
+
+// 閉じる前の処理が失敗したとき、削除せずに、アラームでもう一度試すまでの時間
+export const closeRetryDelayMs = 5 * 60 * 1000;
 
 // 接続が全部切れてから、サーバーが代わりに引くまでの時間（F-08）
 export const absentAfterMs = 90 * 1000;
@@ -86,6 +101,8 @@ export type UsedCardResult =
 
 export type ResimmerResult = "started" | "notFound" | "forbidden" | "notResimmerable";
 
+export type NextRoundResult = "advanced" | "finished" | "notFound" | "forbidden" | "notAdvanceable";
+
 export type StartResult = "started" | "notFound" | "forbidden" | "notReady" | "alreadyStarted";
 
 export type PotCredential = { userId?: string; guestToken?: string };
@@ -123,6 +140,9 @@ export class Pot extends DurableObject<Env> {
   private readonly selectingStartedAt = new Map<string, number>();
   // 試行を数える前後の保存が失敗したあとの待ち。メモリに持つのは、休止で消えても、待ちが短くなるだけで、試行の上限は保存した回数が守るため
   private simmerNotBefore = 0;
+  // 閉じる前の処理が失敗したあとの待ち。メモリに持つのは、休止で消えても、待ちが短くなるだけで済むため（simmerNotBefore と同じ）。
+  // 待ちを覚えるのは、離脱の印を付ける経路（markOffline）が scheduleAlarm を呼び、過去の期限へアラームを置き直して、再試行の間隔を縮めないため
+  private closeNotBefore = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -182,6 +202,14 @@ export class Pot extends DurableObject<Env> {
   // ログイン中にゲストの Cookie へ落とさないのは、共用の端末に残った別人のゲストの Cookie で、その参加者として扱われるため。
   // ゲストの参加者とユーザーを結ぶ処理（F-13）は、この照合に頼らず、両方を明示的に受け取る専用の経路にする
   private async findMember(credential: PotCredential) {
+    // 閉じる期限を過ぎた結果の鍋に、参加者として入れないのは、閉じる前の処理が失敗し続けても、手札の中身が閲覧され続けないため
+    const pot = this.db
+      .select({ status: schema.pot.status, deleteAt: schema.pot.deleteAt })
+      .from(schema.pot)
+      .get();
+    if (pot?.status === "finished" && pot.deleteAt <= Date.now()) {
+      return undefined;
+    }
     if (credential.userId !== undefined) {
       return this.db
         .select()
@@ -218,8 +246,14 @@ export class Pot extends DurableObject<Env> {
     switch (pot.status) {
       case "waiting":
         return { stage: "waiting", round: null };
-      case "playing":
       case "finished": {
+        const current = this.currentRound();
+        if (!current) {
+          throw new Error("終了した鍋にラウンドがありません");
+        }
+        return { stage: "result", round: { number: current.number }, results: this.resultsOf() };
+      }
+      case "playing": {
         const current = this.currentRound();
         if (!current) {
           throw new Error("開始した鍋にラウンドがありません");
@@ -605,7 +639,7 @@ export class Pot extends DurableObject<Env> {
         return "notReady";
       }
       this.db.update(schema.pot).set({ status: "playing", deleteAt: deleteAt.getTime() }).run();
-      this.createFirstRound();
+      this.createRound(1);
       return "started";
     });
     if (result === "started") {
@@ -622,9 +656,8 @@ export class Pot extends DurableObject<Env> {
     return result;
   }
 
-  // 開始と同じ transactionSync の中で呼ぶのは、playing なのにラウンドと割り当てがない状態を残さないため。
-  // ラウンド1だけにするのは、前のラウンドが終わった状態（実食、F-10）がまだ作れず、2ラウンド目の作り方を書いても確かめられないため
-  private createFirstRound() {
+  // 開始、次のラウンドへの遷移と同じ transactionSync の中で呼ぶのは、ラウンドと割り当てが揃わない状態を残さないため
+  private createRound(number: number) {
     const members = this.db
       .select({ id: schema.member.id })
       .from(schema.member)
@@ -632,7 +665,7 @@ export class Pot extends DurableObject<Env> {
       .all();
     const draweeIndexes = pickDerangement(members.length, randomInt);
     const roundId = crypto.randomUUID();
-    this.db.insert(schema.round).values({ id: roundId, number: 1 }).run();
+    this.db.insert(schema.round).values({ id: roundId, number }).run();
     const drawnCards = this.db.select().from(schema.pot).get()?.drawnCards ?? "keep";
     const drawnHandIds = this.drawnHandIds();
     members.forEach((drawer, index) => {
@@ -648,9 +681,14 @@ export class Pot extends DurableObject<Env> {
         .run();
       this.createDrawSlots({ assignmentId, draweeId: drawee.id, drawnCards, drawnHandIds });
     });
-    // 開始の時点で接続のない人も、ここから90秒を数える。切断の通知だけに頼ると、一度も接続しなかった人の分が引かれない
+    this.restartAbsenceClock();
+  }
+
+  // 接続のない人の離脱の時計を、今から数え直す。切断の通知だけに頼ると、一度も接続しなかった人の分が、数えられないまま残るため。
+  // 古い印を残さないのは、ラウンドの開始や結果への遷移の直後に、過ぎた期限でアラームが鳴り、鍋が進んだり閉じたりするため
+  private restartAbsenceClock(): void {
     const now = Date.now();
-    for (const { id } of members) {
+    for (const { id } of this.db.select({ id: schema.member.id }).from(schema.member).all()) {
       if (!this.hasLiveSocket(id)) {
         this.db
           .update(schema.member)
@@ -795,6 +833,59 @@ export class Pot extends DurableObject<Env> {
       await this.scheduleAlarmQuietly();
     }
     return result;
+  }
+
+  // 次のラウンドへ進めるのは、一品が出た（実食）か、煮込み直しでも焦げて一品なしで確定したラウンドだけ。
+  // 二重クリックの再送は、新しいラウンドが引く段階なので、「進めない」の 409 になり、ラウンドを飛ばさない。
+  // 最終ラウンドのあとは、新しいラウンドを作らず、結果（finished）にして、閉じるまでの期限を置き直す
+  async nextRound(credential: PotCredential): Promise<NextRoundResult> {
+    const member = await this.findMember(credential);
+    if (!member) {
+      return "notFound";
+    }
+    if (!member.isHost) {
+      return "forbidden";
+    }
+    const result = this.ctx.storage.transactionSync((): NextRoundResult => {
+      const pot = this.db.select().from(schema.pot).get();
+      const round = this.currentRound();
+      // 期限を過ぎた鍋を進めないのは、アラームが鳴る前に結果へ移すと、記録を作らずに消えるはずの鍋が、閉じる処理を通って延命されるため
+      if (pot?.status !== "playing" || !round || pot.deleteAt <= Date.now()) {
+        return "notAdvanceable";
+      }
+      const settled =
+        round.status === "revealed" ||
+        (round.status === "burnt" && round.simmerRuns >= schema.resimmerRun);
+      if (!settled) {
+        return "notAdvanceable";
+      }
+      if (round.number < pot.rounds) {
+        this.createRound(round.number + 1);
+        return "advanced";
+      }
+      this.db
+        .update(schema.pot)
+        .set({ status: "finished", deleteAt: Date.now() + finishedTimeoutMs })
+        .run();
+      this.restartAbsenceClock();
+      return "finished";
+    });
+    if (result === "advanced" || result === "finished") {
+      // 配信を先にするのは、アラームを張れなくても、遷移を確定した鍋の状態を全員に届けるため
+      this.broadcast();
+      await this.scheduleAlarmQuietly();
+    }
+    return result;
+  }
+
+  // 閉じる前の処理（鍋の記録、ゲストの引き継ぎ）を順に通してから、鍋のデータを削除する。
+  // 呼ぶのは alarm だけで、同時に2回動くことはない。1つでも失敗したら例外を投げ、削除しない
+  private async closePot(): Promise<void> {
+    for (const step of closingSteps()) {
+      await step({ env: this.env, db: this.db });
+    }
+    await this.deleteEverything("closed");
+    this.closeNotBefore = 0;
   }
 
   // 投票済みの確認を引き済みの確認より先にするのは、確定前の二重クリックの再送が、「投票済み」の 409 になるため。
@@ -1056,15 +1147,28 @@ export class Pot extends DurableObject<Env> {
 
   // 閉じの通知が来ないまま、生存確認が途絶えた接続だけの人にも、離脱の印を付ける。通知だけに頼ると、黙って落ちた接続の人の分が引かれない
   private markStaleMembersOffline(now: number): boolean {
+    if (this.db.select().from(schema.pot).get()?.status === "finished") {
+      return this.markWithoutLiveSocket(
+        this.db
+          .select({ memberId: schema.member.id, offlineSince: schema.member.offlineSince })
+          .from(schema.member)
+          .all(),
+        now,
+      );
+    }
     const round = this.currentRound();
     if (round?.status !== "drawing" || round.seasoning !== null) {
       return false;
     }
-    const waiting = this.waitingMembers(round.id).filter(
-      ({ offlineSince }) => offlineSince === null,
-    );
+    return this.markWithoutLiveSocket(this.waitingMembers(round.id), now);
+  }
+
+  private markWithoutLiveSocket(
+    members: { memberId: string; offlineSince: number | null }[],
+    now: number,
+  ): boolean {
     let marked = false;
-    for (const { memberId } of waiting) {
+    for (const { memberId } of members.filter(({ offlineSince }) => offlineSince === null)) {
       if (!this.hasLiveSocket(memberId)) {
         this.db
           .update(schema.member)
@@ -1153,6 +1257,9 @@ export class Pot extends DurableObject<Env> {
     if (pot.status === "playing" && this.hasPendingSimmer()) {
       return Math.max(Date.now(), this.simmerNotBefore);
     }
+    if (pot.status === "finished") {
+      return this.nextFinishedAlarmAt(pot);
+    }
     if (
       pot.status !== "playing" ||
       !round ||
@@ -1169,17 +1276,48 @@ export class Pot extends DurableObject<Env> {
         if (offlineSince !== null) {
           return [offlineSince + absentAfterMs];
         }
-        // 生存確認が途絶える時刻に鳴らすのは、閉じの通知が来ない接続を、alarm() が離脱として見つけるため。
-        // 1秒の下限を置くのは、すでに途絶えているときに、アラームが続けて鳴らないため
-        const lastSeen = this.ctx
-          .getWebSockets(memberId)
-          .filter((ws) => ws.readyState === WebSocket.READY_STATE_OPEN)
-          .map((ws) => this.lastSeenAt(ws));
-        return lastSeen.length === 0
-          ? []
-          : [Math.max(Math.max(...lastSeen) + staleAfterMs, now + 1000)];
+        const staleAt = this.staleCheckAt(memberId, now);
+        return staleAt === undefined ? [] : [staleAt];
       }),
     );
+  }
+
+  // 生存確認が途絶える時刻に鳴らすのは、閉じの通知が来ない接続を、alarm() が離脱として見つけるため。
+  // 1秒の下限を置くのは、すでに途絶えているときに、アラームが続けて鳴らないため
+  private staleCheckAt(memberId: string, now: number): number | undefined {
+    const lastSeen = this.ctx
+      .getWebSockets(memberId)
+      .filter((ws) => ws.readyState === WebSocket.READY_STATE_OPEN)
+      .map((ws) => this.lastSeenAt(ws));
+    return lastSeen.length === 0
+      ? undefined
+      : Math.max(Math.max(...lastSeen) + staleAfterMs, now + 1000);
+  }
+
+  // 結果の鍋は、閉じる期限と、全員が離れた時刻（最後の人が離れてから closeAfterAllLeftMs）の早いほうで閉じる。
+  // 接続のある人がいる間は、その生存確認が途絶える時刻に鳴らし、黙って落ちた接続を、alarm() が離脱として見つける
+  private nextFinishedAlarmAt(pot: typeof schema.pot.$inferSelect): number {
+    const now = Date.now();
+    const times = [pot.deleteAt];
+    let leftAt = 0;
+    let everyoneLeft = true;
+    const members = this.db
+      .select({ id: schema.member.id, offlineSince: schema.member.offlineSince })
+      .from(schema.member)
+      .all();
+    for (const { id, offlineSince } of members) {
+      if (offlineSince !== null && !this.hasLiveSocket(id)) {
+        leftAt = Math.max(leftAt, offlineSince);
+        continue;
+      }
+      everyoneLeft = false;
+      // 接続がなく印もない人は、すぐ鳴らして印を付ける。付かないままだと、全員が離れた判定に入らない
+      times.push(this.staleCheckAt(id, now) ?? now + 1000);
+    }
+    if (everyoneLeft && members.length > 0) {
+      times.push(leftAt + closeAfterAllLeftMs);
+    }
+    return Math.max(Math.min(...times), this.closeNotBefore);
   }
 
   // 失敗を呼び出し元へ返さないのは、書き込みは確定済みで、500 を返すと、再送が 409 になり、画面が選び直しを促すため。
@@ -1377,7 +1515,7 @@ export class Pot extends DurableObject<Env> {
       return;
     }
     const pot = this.db.select().from(schema.pot).get();
-    if (pot?.status !== "playing") {
+    if (pot?.status !== "playing" && pot?.status !== "finished") {
       return;
     }
     this.db
@@ -1455,15 +1593,48 @@ export class Pot extends DurableObject<Env> {
     if (!dish) {
       throw new Error("実食の段階なのに、一品がありません");
     }
+    return { dish: this.dishViewOf(dish) };
+  }
+
+  private dishViewOf(dish: typeof schema.dish.$inferSelect): DishView {
     return {
-      dish: {
-        title: dish.title,
-        tagline: dish.tagline,
-        concept: dish.concept,
-        coreFeatures: JSON.parse(dish.coreFeatures) as string[],
-        yamiPoint: dish.yamiPoint,
-      },
+      title: dish.title,
+      tagline: dish.tagline,
+      concept: dish.concept,
+      coreFeatures: JSON.parse(dish.coreFeatures) as string[],
+      yamiPoint: dish.yamiPoint,
     };
+  }
+
+  // 一品がないラウンドは、煮込み直しでも焦げて確定したもの。割り当てと札の中身（手札）は読まない
+  private resultsOf(): RoundResultView[] {
+    const dishes = new Map(
+      this.db
+        .select()
+        .from(schema.dish)
+        .all()
+        .map((dish) => [dish.roundId, dish]),
+    );
+    return this.db
+      .select({
+        id: schema.round.id,
+        number: schema.round.number,
+        seasoning: schema.round.seasoning,
+      })
+      .from(schema.round)
+      .orderBy(schema.round.number)
+      .all()
+      .map(({ id, number, seasoning }) => {
+        if (seasoning === null) {
+          throw new Error("味付けが決まらないまま、結果になっています");
+        }
+        const dish = dishes.get(id);
+        return {
+          round: number,
+          seasoning,
+          dish: dish ? { title: dish.title, tagline: dish.tagline } : null,
+        };
+      });
   }
 
   // 実食の前には返さない（引かれた札の中身は、鍋の中では誰にも返さない）。
@@ -1639,11 +1810,15 @@ export class Pot extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const pot = this.db.select().from(schema.pot).get();
-    // finished を消さないのは、閉じる処理（#16）が、鍋の記録を D1 に書き写してから削除するため
-    if (!pot || pot.status === "finished") {
+    if (!pot) {
       return;
     }
     const now = Date.now();
+    // 結果の鍋を直接削除しないのは、閉じる前の処理（鍋の記録、ゲストの引き継ぎ）を通してから消すため
+    if (pot.status === "finished") {
+      await this.alarmFinished(pot, now);
+      return;
+    }
     // 期限の前に鳴ったときに張り直すのは、置けるアラームが1つで、このアラームを消費すると、期限の削除が二度と鳴らないため。
     // 離脱判定で鳴ったときも、ここを通り、削除の期限か次の離脱判定の期限に置き直す
     if (now < pot.deleteAt) {
@@ -1675,14 +1850,56 @@ export class Pot extends DurableObject<Env> {
       }
       return;
     }
-    // 先に閉じるのは、削除のあとに残る接続が、空の表を相手に待ち続けないため
-    for (const ws of this.ctx.getWebSockets()) {
-      ws.close(1001, "pot deleted");
+    await this.deleteEverything("expired");
+  }
+
+  // 閉じる期限が来たか、全員が離れたときに閉じる。
+  // 失敗したら削除せず、あとで試し直す。再試行に上限がないのは、閉じる前の処理が空のうちは失敗しないため（上限は、失敗しうる処理を足すときに決める）
+  private async alarmFinished(pot: typeof schema.pot.$inferSelect, now: number): Promise<void> {
+    this.markStaleMembersOffline(now);
+    const members = this.db
+      .select({ id: schema.member.id, offlineSince: schema.member.offlineSince })
+      .from(schema.member)
+      .all();
+    const everyoneLeft =
+      members.length > 0 &&
+      members.every(
+        ({ id, offlineSince }) =>
+          offlineSince !== null &&
+          offlineSince + closeAfterAllLeftMs <= now &&
+          !this.hasLiveSocket(id),
+      );
+    // 待ちの途中で鳴ったときに閉じないのは、失敗した直後に、ほかの経路のアラームが、再試行の間隔を縮めないため
+    if ((now < pot.deleteAt && !everyoneLeft) || now < this.closeNotBefore) {
+      await this.scheduleAlarm();
+      return;
     }
+    try {
+      await this.closePot();
+    } catch (error) {
+      console.error("close failed", error instanceof Error ? error.name : "unknown");
+      this.closeNotBefore = Date.now() + closeRetryDelayMs;
+      await this.ctx.storage.setAlarm(this.closeNotBefore);
+    }
+  }
+
+  // 接続を閉じるのを削除のあとにするのは、deleteAll が失敗したとき、閉じたと知らされた画面だけが、残った鍋を見失わないため。
+  // 閉じたときだけ closed を送るのは、画面が、つなぎ直して「削除された」と見せずに、閉じたことを伝えるため
+  private async deleteEverything(reason: "closed" | "expired"): Promise<void> {
+    const sockets = this.ctx.getWebSockets();
     await this.ctx.storage.deleteAll();
     // 作り直すのは、deleteAll でテーブルも消え、動き続けるこの DO への呼び出しが「テーブルがない」で失敗するため。
     // 空の表が残るのは、起動時の migrate（コンストラクター）を、読む側で表の有無を見る作りに変えるより、鍋の起動を1か所に保つほうを選んだため。
     // blockConcurrencyWhile で包むのは、migrate が同期で終わる前提に頼らず、作り直しの間に他の呼び出しを入れないため
     await this.ctx.blockConcurrencyWhile(() => migrate(this.db, migrations));
+    const closed = JSON.stringify({ type: "closed" } satisfies PotServerMessage);
+    for (const ws of sockets) {
+      if (reason === "closed") {
+        try {
+          ws.send(closed);
+        } catch {}
+      }
+      this.closeQuietly(ws, 1001, "pot deleted");
+    }
   }
 }

@@ -98,6 +98,11 @@ describe("potRoomStage", () => {
       }),
       stage: "draw",
     },
+    {
+      name: "最終ラウンドのあとの結果",
+      potView: view({ stage: "result", round: { number: 3 }, results: [] }),
+      stage: "result",
+    },
   ])("$name のときは、$stage の段階にする", ({ potView, stage }) => {
     expect(potRoomStage(potView)).toBe(stage);
   });

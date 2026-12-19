@@ -43,7 +43,7 @@ D1 は `prevent_destroy` を付けています。作り直すと中のデータ�
 
 ### 3. 本番の変数のファイルを作る
 
-`.secrets/production.env`（Git に入れません）に、次を書きます。`BETTER_AUTH_URL` と `VITE_SITE_URL` は、同じオリジン（https、末尾の `/` なし）にします。`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作ります。
+`.secrets/production.env.example` を `.secrets/production.env`（Git に入れません）にコピーし、次を埋めます。`BETTER_AUTH_URL` と `VITE_SITE_URL` は、同じオリジン（https、末尾の `/` なし）にします。`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作ります。
 
 ```sh
 OPENAI_API_KEY=

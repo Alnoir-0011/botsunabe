@@ -1,6 +1,7 @@
 import { bindings, defineConfig, exports } from "cf/config";
 import { E2E_OPENAI_BASE_URL } from "./scripts/e2e-openai-stub.ts";
 import { LOCAL_D1_ID } from "./scripts/local-d1.ts";
+import { PRODUCTION_D1_ID } from "./scripts/production-d1.ts";
 import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
 
 export default defineConfig(({ mode }) => ({
@@ -8,13 +9,22 @@ export default defineConfig(({ mode }) => ({
     name: "botsunabe",
     compatibilityDate: "2026-12-01",
     entrypoint,
+    // 呼び出しログを切るのは、リクエストの URL を記録するため、経路に入る招待トークン（/api/invites/<トークン>）がログに残るため。
+    // エラーとアプリが出すログ（エラーの名前とクエリだけ）は残る
+    observability: {
+      logs: { enabled: true, invocationLogs: false },
+      issues: { enabled: true },
+    },
     assets: {
       notFoundHandling: "single-page-application",
       runWorkerFirst: ["/api/*"],
     },
     env: {
       // 名前だけで紐付けないのは、cf d1 migrations apply --local がローカルでも UUID を必須にするため
-      DB: bindings.d1({ name: "botsunabe", id: LOCAL_D1_ID }),
+      DB: bindings.d1({
+        name: "botsunabe",
+        id: mode === "production" ? PRODUCTION_D1_ID : LOCAL_D1_ID,
+      }),
       // Rate Limiting の期間は 10 秒か 60 秒だけ。IP ごとに数える（キーは呼び出し側で渡す）
       OPEN_POT_LIMITER: bindings.rateLimit({
         namespace: "1001",

@@ -1,0 +1,135 @@
+# 本番のインフラと、デプロイの手順
+
+没鍋の本番は、本番だけの1環境です（ステージングは持ちません）。URL は workers.dev のサブドメイン（`https://botsunabe.<アカウントのサブドメイン>.workers.dev`）です。
+
+## 何を何で管理するか
+
+| 対象 | 管理 | 理由 |
+| --- | --- | --- |
+| D1、アカウント全体の予算アラート | Terraform（このディレクトリ） | provider にリソースがある |
+| Worker 本体、シークレット | `pnpm run deploy`（`cf deploy`） | Vite プラグイン v2 の出力は `cf deploy` で上げる。Terraform の `cloudflare_workers_script` と二重に持つと、中身を取り合う。シークレットを Terraform に載せると、state に平文で残る |
+| Workers と Durable Objects の支出上限・アラート | `cf billing spend-policies`（下の手順） | Terraform のリソースが見つかっていない（provider 5.30.0） |
+| Workers Logs と Issues | `cloudflare.config.ts` の `observability` | デプロイで反映される |
+| OAuth アプリ（GitHub、Google） | 手作業 | Terraform の対象外 |
+
+state はローカルのファイル（`infra/terraform.tfstate`）です。Git に入れません。この PC が壊れると失うので、`terraform.tfstate` を別の場所にも写しておきます。state には通知の宛先のメールアドレスが入ります。
+
+## 初回の手順
+
+### 1. Terraform で D1 と通知を作る
+
+1. Cloudflare の API トークンを作ります。権限は、アカウントの D1（Edit）、Notifications（Edit）、Account Settings（Read）です。provider のドキュメントに書かれた、各リソースの許可権限です。足りないときは、エラーに従って足します。
+2. `terraform.tfvars.example` を `terraform.tfvars` にコピーし、アカウント ID と通知先のメールアドレスを書きます（`terraform.tfvars` は Git に入れません）。
+3. 次を実行します。`plan` の結果を確かめてから `apply` します。
+
+```sh
+export CLOUDFLARE_API_TOKEN=<作ったトークン>
+cd infra
+terraform init
+terraform plan
+terraform apply
+```
+
+4. `terraform output d1_database_id` の値を、`scripts/production-d1.ts` の `PRODUCTION_D1_ID` に写してコミットします。D1 の ID は秘密ではありません。
+
+D1 は `prevent_destroy` を付けています。作り直すと中のデータが全部消えるためです。
+
+### 2. OAuth アプリを本番用に登録する
+
+| 提供元 | コールバック URL |
+| --- | --- |
+| GitHub | `https://<本番のホスト>/api/auth/callback/github` |
+| Google | `https://<本番のホスト>/api/auth/callback/google` |
+
+### 3. 本番の変数のファイルを作る
+
+`.secrets/production.env`（Git に入れません）に、次を書きます。`BETTER_AUTH_URL` と `VITE_SITE_URL` は、同じオリジン（https、末尾の `/` なし）にします。`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作ります。
+
+```sh
+OPENAI_API_KEY=
+BETTER_AUTH_SECRET=
+BETTER_AUTH_URL=https://botsunabe.<アカウントのサブドメイン>.workers.dev
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+VITE_SITE_URL=https://botsunabe.<アカウントのサブドメイン>.workers.dev
+```
+
+`cf deploy --secrets-file` は、Worker が宣言したキーだけをアップロードします。`VITE_SITE_URL` は Worker の変数ではないので、アップロードされず、ビルドにだけ渡ります。
+
+### 4. デプロイする
+
+```sh
+cf auth login   # 初回だけ
+pnpm run deploy
+```
+
+`pnpm run deploy` は、次の順に行います。`pnpm deploy`（pnpm の組み込みのコマンド）ではありません。
+
+1. 本番の D1 の ID と、変数のファイルを検査する（未設定や不一致は、ここで止まる）
+2. `vite build --mode production` で、必ず build し直す
+3. 本番の D1 にマイグレーションを当てる
+4. `cf deploy --prebuilt --mode production --secrets-file .secrets/production.env`
+
+マイグレーションを先に当てるのは、追加だけの変更なら、前の版のコードが動いたまま済むためです。列の削除や名前の変更は、2回に分けてデプロイします。
+
+デプロイの前に確かめるだけなら、`vite build --mode production` のあとに `cf deploy --prebuilt --mode production --dry-run` を実行します（アップロードしません）。
+
+### 5. 支出の上限とアラートを設定する
+
+通知先は、シェルの変数で渡します（コマンドの履歴以外に、リポジトリへ残さないため）。Durable Objects の上限は、新しい DO への要求、SQL、`setAlarm` を止めます。開いている WebSocket のメッセージは止まりません。保留中のアラームは、7日を超えて保留されると削除されます。
+
+```sh
+export NOTIFICATION_EMAIL=<通知先>
+
+cf billing spend-policies create --name 'Durable Objects $10 spending limit' \
+  --product-id durable_objects --enabled true --threshold-cents 1000 \
+  --action usage_block --notification-email "$NOTIFICATION_EMAIL"
+
+cf billing spend-policies create --name 'Durable Objects $5 email alert' \
+  --product-id durable_objects --enabled true --threshold-cents 500 \
+  --action notification --notification-email "$NOTIFICATION_EMAIL"
+
+cf billing spend-policies create --name 'Workers $5 email alert' \
+  --product-id workers --enabled true --threshold-cents 500 \
+  --action notification --notification-email "$NOTIFICATION_EMAIL"
+```
+
+Workers には上限（`usage_block`）を付けません。上限に達すると、API 全体が止まるためです。`cf billing spend-policies list` で確かめます。実行前に `--dry-run` で内容を確かめられます。
+
+### 6. デプロイ後に本番で確かめる
+
+- `curl -I http://<本番のホスト>/` が https へリダイレクトされるか。http のまま応答が返るなら、ゲストの Cookie に `Secure` が付かない恐れがあります（CLAUDE.md の「本番の準備」）。
+- `/api/pots` に `cf-connecting-ip` が付いて届くか。付かないと、全員が1つの枠を共有し、すぐ `429` になります。
+- ログインできるか（GitHub と Google の両方）。ログインの失敗は、画面に「ログインできませんでした」と出ます。
+- 2人の鍋を、最後まで遊べるか。
+- Workers の設定で、呼び出しログが無効になっているか。無効でないと、招待トークンがログの URL に残ります。`cf workers settings` で確かめます（設定名は `--help` で確認します）。
+
+## 運用
+
+### ログとエラーの監視
+
+- ログは Workers Logs です（`cloudflare.config.ts` の `observability`）。呼び出しログは切っています。リクエストの URL に、招待トークンが入るためです。エラーと、アプリが出すログ（エラーの名前と、Drizzle のエラーならクエリだけ）は残ります。
+- リアルタイムで見るには `cf observability tail` を使います。
+- 例外や 5xx は Workers の Issues（`observability.issues`）で、まとまって見られます。
+- 費用は、上の支出アラートと、Terraform の予算アラート（`budget_alert_dollars`。既定は10ドル）のメールで気づきます。OpenAI の利用額は、OpenAI のダッシュボードで確かめます（アプリ側では集計しません）。
+
+### ロールバック
+
+- **Worker:** 前の版へ戻します。`cf workers versions list` で版を確かめ、`cf workers deployments create` で前の版を 100% にします（引数は `--help` で確かめます）。Durable Object のクラスを変えた版をまたぐ戻しは、できません。
+- **D1:** Time Travel で、30日以内の任意の分に戻せます（Workers Paid）。上書きの操作なので、戻す前に `cf d1 time-travel get-bookmark` で今の位置を控えます（戻しを取り消せます）。
+
+```sh
+cf d1 time-travel get-bookmark <D1 の ID>
+cf d1 time-travel restore <D1 の ID> --timestamp=<UNIX 秒>
+```
+
+- **Terraform:** `prevent_destroy` で、D1 の削除と作り直しを止めています。
+
+## 確認していないこと
+
+- `cf deploy` が、workers.dev の URL を既定で有効にするか（初回のデプロイで確かめる）
+- 支出上限や通知の API トークンに必要な権限の正確な名前
+- Worker のエラー率を通知する `workers_observability_alert` の絞り込み条件（ログインして `cf alerting available-alerts list` を見てから、`notifications.tf` に足す）
+- 同じアカウントの別の Worker が、Rate Limiting の名前空間 `1001`〜`1006` を使っていないか

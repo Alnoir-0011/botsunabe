@@ -68,12 +68,32 @@ Cloudflare の新しい CLI `cf` と `cloudflare.config.ts` を使います。Wr
 - 自分の Worker の Durable Object は `env` ではなく `ctx.exports.Pot` から使います。テストでは `import { exports } from "cloudflare:workers"` の `exports.Pot` を使います
 - `Env` の型は `cf workers types` が `.cloudflare/types/index.d.ts` に生成します。このファイルは Git に入れません。設定を変えたら `pnpm run typecheck` で作り直します
 - `cf` は 2026-12 時点でオープンベータで、仕様が変わることがあります。設定の書き方は記憶に頼らず、`node_modules/cf` の型定義か公式ドキュメントで確かめます
-- Cloudflare 上の D1 はまだ作っていません。`cloudflare.config.ts` の `bindings.d1()` の `id` は、`scripts/local-d1.ts` のローカル用の固定 UUID です。ローカルにマイグレーションを当てるスクリプト（`scripts/migrate-local-d1.ts`）も同じ値を読みます。D1 を作ったら `scripts/local-d1.ts` の値を本物の ID に置き換え、`pnpm run db:migrate:local` で当て直します（ローカルの DB も別のものになるため）。`deploy` スクリプトは、そのときに足します
+- D1 の ID は、ローカル・テスト・E2E が `scripts/local-d1.ts` のローカル用の固定 UUID、本番（mode `production`）が `scripts/production-d1.ts` の `PRODUCTION_D1_ID` です。`cloudflare.config.ts` の `bindings.d1()` の `id` を mode で切り替えます。ローカルにマイグレーションを当てるスクリプト（`scripts/migrate-local-d1.ts`）はローカル用の値を読みます。本番の ID を分けるのは、ローカルの DB とテストの設定を、本番の ID に巻き込まないためです。本番の D1 とデプロイは「本番のインフラとデプロイ」の章です
 - Worker が処理する経路は、OAuth のコールバックや WebSocket も含めて、すべて `/api/` の下に置きます。`cloudflare.config.ts` の `runWorkerFirst` が `/api/*` だけなので、それ以外の経路は静的アセットが先に応答し、SPA の `index.html` が返ります
 - HTML のセキュリティヘッダー（CSP など）は Worker では付けられません（HTML は Worker を通らないため）。静的アセットの `public/_headers` で付けます
 - `/api/` のレスポンスには、`src/worker/api-headers.ts` が `Cache-Control: no-store` と `X-Content-Type-Options: nosniff` を付けます（`_headers` は Worker のレスポンスにかからないため）
 - API は受け付ける HTTP メソッドを限り、それ以外には `405` と `Allow` ヘッダーを返します（`/api/health` が見本です）。Hono は GET の経路に HEAD でも応答し、`Allow` にも HEAD を含めます
 - API のエラーは `{ "error": "<HTTP の状態の名前>" }` の JSON で返します（`400`、`401`、`403`、`404`、`405`、`409`、`413`、`426`、`429`、`500`）。想定外のエラーは `src/worker/error-handler.ts` が中身を伏せた `500` にし、ログにはエラー名と、Drizzle のエラーならクエリだけを出します。エラーのメッセージには札の文などのパラメーターが入りうるため、ログにもレスポンスにも出しません
+
+### 本番のインフラとデプロイ
+
+本番は、本番だけの1環境です（ステージングは持ちません。利用者が少なく、費用と手間を増やさないため。デプロイ前の確認は、`cf deploy --dry-run` と preview の E2E で補います）。URL は workers.dev のサブドメインです。手順は `infra/README.md` にあります。
+
+| 対象 | 管理 |
+| --- | --- |
+| D1、アカウント全体の予算アラート | Terraform（`infra/`。state はローカルのファイルで、Git に入れない） |
+| Worker 本体、シークレット | `pnpm run deploy`（`scripts/deploy.ts`） |
+| Workers と Durable Objects の支出上限・アラート | `cf billing spend-policies`（Terraform のリソースが、provider 5.30.0 では見つかっていない） |
+| Workers Logs と Issues | `cloudflare.config.ts` の `observability` |
+
+- Worker 本体とシークレットを Terraform に載せないのは、`cloudflare_workers_script` と `cf deploy` が Worker の中身を取り合うことと、シークレットが state に平文で残るためです
+- `pnpm run deploy` は、本番の変数のファイル `.secrets/production.env`（Git に入れない）と、本番の D1 の ID を検査し（`scripts/deploy-env.ts`。未設定、`BETTER_AUTH_URL` と `VITE_SITE_URL` の不一致は止める。エラーに値は出さない）、`vite build --mode production` で必ず build し直し、本番の D1 にマイグレーションを当ててから、`cf deploy --prebuilt --mode production --secrets-file` を実行します。マイグレーションを先にするのは、追加だけの変更なら、前の版のコードが動いたまま済むためです。列の削除や名前の変更は、2回に分けてデプロイします
+- シークレットのファイルは `.secrets/` に置きます。`.env` は開発用のもので、本番の値を混ぜません。`cf deploy --secrets-file` は、宣言されたキーだけをアップロードします
+- ログは Workers Logs で、呼び出しログ（`invocationLogs`）は切っています。呼び出しログはリクエストの URL を記録するため、経路に入る招待トークン（`/api/invites/<トークン>`）が残るためです。エラーと、アプリが出すログ（エラーの名前と Drizzle のクエリだけ）は残ります。デプロイしたあと、呼び出しログが切れているかを本番で確かめます
+- 通知は、予算アラート（Terraform の `billing_budget_alert`）と、支出アラート（`cf billing spend-policies`。Workers と Durable Objects）をメールで受けます。宛先は、Git に入れない `infra/terraform.tfvars` と、シェルの変数に置きます。Durable Objects の支出上限は 10 ドル、アラートは 5 ドルです。Workers には上限を付けません（上限に達すると API 全体が止まるため）。Worker のエラー率の通知（`workers_observability_alert`）は、絞り込み条件を確かめてから足します
+- CI は `.github/workflows/ci.yml` で、PR と main への push で `typecheck`、`lint`、`test`、E2E（dev と preview）、Terraform の `fmt` と `validate` を動かします。デプロイと `terraform apply` は、Cloudflare のトークンを GitHub に置かないよう、手元で行います
+- 本番の D1 は `prevent_destroy` で守っています。作り直すと中のデータが全部消えます。ロールバックは、Worker は前の版へ、D1 は Time Travel（30日）です（手順は `infra/README.md`）
+
 
 ### ログイン
 
@@ -103,15 +123,14 @@ pnpm run format
 pnpm run db:generate
 ```
 
-- 本番の準備（#20）では、次を行います
-  - GitHub と Google の OAuth アプリを本番用に登録し、`BETTER_AUTH_URL` を本番のオリジンにする（`https` でないと Cookie に `Secure` が付きません）
+- 本番のインフラとデプロイ（#20）は、「本番のインフラとデプロイ」の章で作りました。次の項目は、公開前に見直す必要があり、まだ決めていません
   - 鍋を開く API（1 IP あたり60秒に10回）と鍋と招待の読み出し（60秒に60回）の回数制限（Workers Rate Limiting）の値を、実際の使われ方に合わせて見直す。同じ Wi-Fi の4人が別々の鍋を開いても足りる値にする。参加の回数制限（60秒に10回）も、同じ Wi-Fi の4人が続けて参加できる値かを見直す。Cloudflare 上のバインディングは、`cloudflare.config.ts` の `OPEN_POT_LIMITER`（名前空間 `1001`）、`READ_POT_LIMITER`（`1002`）、`JOIN_POT_LIMITER`（`1003`）、`WS_POT_LIMITER`（`1004`。待合の WebSocket の接続。60秒に30回）、`CARD_LIMITER`（`1005`。札の作成と手札の持ち込み・編集・取り消し、ゲストの引き継ぎ（1回で最大7行の D1 書き込み）。60秒に100回）、`POT_ACTION_LIMITER`（`1006`。開始、札を引く、味付けの投票。60秒に30回）は、同じ Wi-Fi の4人が、開始から引く、投票までを続けても足りる値かを見直す。投票の段階では、投票していない人が接続中でも、生存確認の期限（75秒）のために、1分ほどごとに DO が起きるので、この費用も見積もりに含める。WebSocket の接続は、同じ Wi-Fi の4人が再読み込みや再接続を繰り返しても足りる値かを見直す。`CARD_LIMITER` は、同じ Wi-Fi の4人が持ち込み枚数の上限（7枚）ずつ札を作り、入れ替えても足りる値かを見直す。ログインユーザーは札を1枚作るのに、手札置き場への保存と持ち込みの2回を数える。Workers Rate Limiting はロケーションごとの近似値で、厳密な上限ではない。IP を変えられる相手（IPv6 の別の /64、プロキシ）には、IP ごとの数えでは防ぎきれない。未ログインで DO を作れる点も含めて、IP によらない上限（Turnstile、DO の総数の上限など）を要るかどうか決める。開始した鍋は24時間で削除されますが、24時間のあいだ残るので、その間の DO の数も含めて見積もる。参加の回数制限は、招待URLを知る人が別の Cookie で席を埋め、札を持ち込まずに開始できなくする（追い出す手段がない）ことにも足りるかを合わせて見直す
-  - デプロイ後に、本番で次の2点を確かめる（どちらも本番でないと確かめられない）
+  - デプロイ後に、本番で次の2点を確かめる（どちらも本番でないと確かめられない。`infra/README.md` の手順にも書いた）
     - `curl -I http://<本番のホスト>/` で、http が https へリダイレクトされるか。http のまま応答が返るなら、ゲストの Cookie（`pots.ts` の `secure`）がリクエスト URL の https だけを根拠にしているため、`Secure` が付かない恐れがある。その場合は `BETTER_AUTH_URL` を根拠にそろえる
     - `/api/pots` に `cf-connecting-ip` が付いて届くか。付かないと、全員が `unknown` の1つの枠を共有し、すぐ `429` になる（dev では、ヘッダーなしだと `unknown` に集まることを確かめた）
   - ログインのレート制限の方式を決める（Cloudflare 側で制限するか、better-auth の `rateLimit` を D1 に保存して有効にするか）。better-auth の既定は、ログインの開始が IP ごとに10秒で3回なので、同じ Wi-Fi の4人が同時にログインできる値にする
   - 利用規約・プライバシーポリシー（`/terms`、`/privacy`）の本文は書いてある（「利用規約とプライバシーポリシー」の章）。公開前に、本人が内容を確認する（法的な確認は受けていない）。制定日（`src/client/lib/legal.ts` の `enactedOn`）を公開日に直す。GA4 のデータ保持を2か月に設定する（ポリシーの第6条・第8条が、2か月と書いている）
-  - 本番のビルドに `VITE_SITE_URL`（本番のオリジン。https）を渡す方法を決める（未設定の本番ビルドは失敗する）。GA を使うなら `VITE_GA_MEASUREMENT_ID` も同じ。GA4 の管理画面で、拡張計測機能（特に「ページの変化に基づくブラウザ履歴イベント」）と Google シグナルをオフ、データ保持を最短（2か月）にする
+  - GA4 は、今回の公開では使いません（`VITE_GA_MEASUREMENT_ID` を渡しません）。使うときは、`scripts/deploy.ts` が渡すようにし、GA4 の管理画面で、拡張計測機能（特に「ページの変化に基づくブラウザ履歴イベント」）と Google シグナルをオフ、データ保持を最短（2か月）にする
 
 ### 画面
 
@@ -248,7 +267,7 @@ pnpm run db:generate
 - 参加の判定と追加は、DO の `Pot.join()` が1回の同期処理（`transactionSync`）で行います。参加済み、開始後、満員を順に見て、席順は最大の席順 + 1 です。同時に参加しても、人数を超えません。参加済みを先に見るので、満員や開始後でも、参加済みの人は `200` で部屋へ戻れます
 - 招待トークンの照合は `crypto.subtle.timingSafeEqual` です（`Pot.join()` と `Pot.getInvite()`）。鍋の ID（`potId`）だけを知っていても、参加も、奉行名と人数の取得もできません。参加済みの人は、トークンが違っても `200` です（本人が知っている `potId` しか返さず、部屋へ戻すため）
 - ゲストの参加は、鍋を開いたときと同じ Cookie `guest-<potId>` を返し、DO にはダイジェストだけを保存します。ログイン中は、本文のニックネームを無視して表示名で参加します。同じ鍋の中で、ニックネームが重複しても参加できます（AI にも名前は送りません）
-- 参加の回数制限は、`JOIN_POT_LIMITER`（Workers Rate Limiting、名前空間 `1003`、IP ごとに60秒に10回）です。本文を読む前に数え、不正な本文も数えます。招待の取得は `READ_POT_LIMITER` です。本番の準備（#20）で、同じ Wi-Fi の4人が続けて参加できる値かを見直します
+- 参加の回数制限は、`JOIN_POT_LIMITER`（Workers Rate Limiting、名前空間 `1003`、IP ごとに60秒に10回）です。本文を読む前に数え、不正な本文も数えます。招待の取得は `READ_POT_LIMITER` です。公開前の見直し（「ログイン」の章の最後の一覧）で、同じ Wi-Fi の4人が続けて参加できる値かを見直します
 - 招待トークンは、16バイトの乱数（22文字）に、HMAC-SHA256 の先頭8バイト（11文字）を付けた33文字です（`src/worker/pot/tokens.ts`）。`GET /api/invites/:inviteToken` は、署名を Worker で確かめてから DO を呼びます。署名がないと、DO は名前を渡すだけで作られ、アラームも張られないので、でたらめなトークンで空の DO を増やせるためです。署名のシークレットは `BETTER_AUTH_SECRET` を流用し（値を増やさないため）、固定の接頭辞 `invite-token:` で別の用途と分けます。`BETTER_AUTH_SECRET` を変えると、開いている鍋の招待URLは無効になります（鍋は30分で削除されるので、受け入れています）。署名つきの招待トークンは `POST /api/pots` でしか発行されないので、未オープンの DO は作られません
 - 招待の応答に含めるのは、奉行名と人数だけです。ほかの参加者の名前、ダイジェスト、招待トークンは含めません。同じ鍋の参加者に返す鍋のビュー（`GET /api/pots/:potId`）は、参加者の名前を含めます（待合の一覧に出すため）が、招待トークン（奉行以外）、ユーザー ID、ゲストのダイジェストは含めません（Worker のテストで確かめています）
 - S-03 は、参加の入力欄を、参加済みでないと分かってから出します。参加済み（奉行本人も含む）には「部屋に戻る」を出し、勝手に参加はしません（リンクの先読みで参加させないため）。参加できたら、`replace` で `/pots/$potId` へ移ります。二重送信は、`OpenPotScreen` と同じく自前の `submitted` の state で止めます
@@ -510,7 +529,7 @@ S-09 に、ログインユーザーが参加した過去の鍋を、新しい順
 - カーソルは `<作成日時のミリ秒>_<id>` の不透明な文字列で、画面は中身を見ません。同じミリ秒に作った札があっても、`(created_at, id)` の降順で並びと続きが決まります
 - 入力ルールは `src/shared/card.ts` の `parseCard` にあり、Worker と画面の両方で使います。タイトルは40、一言説明と没になった理由は140コードポイントで、3項目とも必須です。前後の空白を除きます。タイトルは改行不可で、一言説明と理由は改行（LF）を許します（CRLF は LF にそろえ、3つ以上続く改行は空行1つにまとめます。一覧の札が改行だけで縦長になるためです）。制御文字と見えない書式文字の扱いは表示名と同じです（正規表現は `src/shared/text-characters.ts`）
 - 正規表現を文字列から `new RegExp` で組み立てると、workerd（Worker のテスト）で構文エラーになります。`text-characters.ts` はリテラルで書いています
-- 札の数に上限はありません。作成（`POST /api/cards`）は、`CARD_LIMITER`（IP ごとに60秒に100回）で数えます。手札の持ち込みと同じ枠です（「手札の持ち込み（F-05）」の章）。値の見直しは本番の準備（#20）で行います
+- 札の数に上限はありません。作成（`POST /api/cards`）は、`CARD_LIMITER`（IP ごとに60秒に100回）で数えます。手札の持ち込みと同じ枠です（「手札の持ち込み（F-05）」の章）。値の見直しは公開前の見直し（「ログイン」の章の最後の一覧）で行います
 - 札の入力の不適切な内容の確認は、MVP では入れていません（別途対応）。OpenAI への外部送信は、まだありません
 - 作成と編集は、S-01 の上に出すモーダル（`CardDialog`。Base UI の Dialog）です。経路は足していません。削除はカードの「削除」で行い、`window.confirm` で確かめてから消します。編集のモーダルには削除を置きません。確認をモーダルにしないのは、画面に出す部品が増えるわりに、確認の文言だけで足りるためです。作成の画面に、札の内容が OpenAI に送られることを書いています。S-01 の画面にも、同じ注記を常に出します
 - 一覧は TanStack Query の `useInfiniteQuery`（キーは `["cards"]`）で、20件ずつ読み込み、「もっと見る」で続きを足します。保存・削除のあとは、このキーを取り直します（待たずに、トーストとモーダルを閉じるのを先にします）。取り直しの失敗と、一覧の 401（ログイン切れの案内とセッションの取り直し）は、画面内に出します。`retry: false` なのは、失敗の表示までに数秒かかるためで、「もう一度読み込む」で人が再試行します
@@ -582,9 +601,7 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 - pnpm は、公開から1日（`minimumReleaseAge` の既定値 1440 分）たっていない版を入れません
 - やむをえず例外にするときは、`pnpm-workspace.yaml` の `minimumReleaseAgeExclude` に版まで指定して足し、理由と外す時期をここに書きます
 
-| 例外 | 理由 | 外す時期 |
-| --- | --- | --- |
-| `hono@5.0.1` | 採用を決めた時点の最新版で、公開から1日たっていなかった（2026-12-10T07:16Z 公開） | 2026-12-11 16:16（日本時間）以降。外したら `pnpm install` が通ることを確かめる |
+現在、例外はありません。（`hono@5.0.1` の例外は、2026-12-19 に外し、`pnpm install` が通ることを確かめた）
 
 ## ディレクトリ構成
 
@@ -600,9 +617,10 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | `src/worker/auth/` | ログインの設定と、ログインを必須にするミドルウェア |
 | `src/worker/db/` | D1 のスキーマ |
 | `src/worker/pot/` | 鍋の Durable Object のスキーマとマイグレーション、招待・ゲストのトークン（`tokens.ts`） |
+| `infra/` | 本番のインフラの Terraform（D1、予算アラート）と、デプロイ・運用の手順書（`infra/README.md`） |
 | `src/shared/` | Worker と画面で共有するコード（表示名、札の入力、鍋の設定の制約） |
 | `migrations/` | D1 のマイグレーション |
-| `scripts/` | 開発用の Node スクリプト（ローカル用の D1 の UUID と、ローカルへのマイグレーションの適用） |
+| `scripts/` | 開発用と、デプロイ用の Node スクリプト（ローカル・本番の D1 の UUID、ローカルへのマイグレーションの適用、`deploy`） |
 | `test/unit/worker/`、`test/unit/client/`、`test/unit/shared/` | Vitest のテスト |
 | `test/support/worker/`、`test/support/client/` | Vitest のセットアップと、テストで共通の処理 |
 | `test/e2e/` | Playwright の E2E テスト（開発サーバー） |
@@ -627,6 +645,7 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 | `pnpm run test:e2e:preview` | `--mode e2e` で build し、preview（ポート 4174）で E2E を実行する（`playwright.preview.config.ts`） |
 | `pnpm run db:generate` | スキーマから D1 と鍋のマイグレーションを生成する |
 | `pnpm run db:migrate:local` | 開発用のローカル D1 にマイグレーションを当てる |
+| `pnpm run deploy` | 本番へデプロイする（検査、`vite build`、本番の D1 へのマイグレーション、`cf deploy`）。`pnpm deploy`（pnpm の組み込み）ではない |
 
 クローンした直後は、`pnpm install` のあとに `pnpm exec playwright install chromium` で E2E 用のブラウザを入れます。
 

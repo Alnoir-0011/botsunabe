@@ -13,3 +13,11 @@ playwright-report/
 *.log
 .DS_Store
 .serena/
+
+# Terraform。state にはメールアドレスなどが入るため Git に入れない（.terraform.lock.hcl は入れる）
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/terraform.tfvars
+# cf deploy --secrets-file に渡す本番のシークレット
+.secrets/

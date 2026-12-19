@@ -1,0 +1,2 @@
+account_id         = "<Cloudflare のアカウント ID>"
+notification_email = "<通知を受け取るメールアドレス>"

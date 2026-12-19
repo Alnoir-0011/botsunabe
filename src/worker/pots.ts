@@ -32,6 +32,7 @@ import {
   potGuestTokenHeader,
   potUserIdHeader,
 } from "./pot.ts";
+import { isSecureBaseUrl } from "./secure-cookie.ts";
 
 // 設定の4項目とニックネーム（最大40単位）、参加の招待トークン（33文字）は、JSON のエスケープを含めても1KB に収まる。余裕を見て2KB
 const limitBody = bodyLimit({
@@ -250,7 +251,7 @@ function setGuestCookie(c: Context, potId: string, guestToken: string) {
   setCookie(c, guestCookieName(potId), guestToken, {
     path: guestCookiePath(potId),
     httpOnly: true,
-    secure: new URL(c.req.url).protocol === "https:",
+    secure: isSecureBaseUrl(env.BETTER_AUTH_URL),
     sameSite: "Strict",
     maxAge: guestCookieMaxAgeSeconds,
   });

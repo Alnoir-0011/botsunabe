@@ -60,7 +60,7 @@ PRODUCTION_D1_ID=<terraform output d1_database_id の値>
 VITE_SITE_URL=https://botsunabe.<アカウントのサブドメイン>.workers.dev
 ```
 
-`cf deploy --secrets-file` は、Worker が宣言したキーだけをアップロードします。`VITE_SITE_URL` と `PRODUCTION_D1_ID` は Worker のシークレットではないので、アップロードされません。`VITE_SITE_URL` はビルドに、`PRODUCTION_D1_ID` は `cloudflare.config.ts`（D1 の紐付け）と、マイグレーションに渡ります。
+`cf deploy --secrets-file` は、渡したファイルの全部のキーを、シークレットとしてアップロードします。そのため `pnpm run deploy` は、このファイルをそのまま渡さず、Worker のシークレットの7つだけを書いた一時ファイル（JSON。自分だけが読める一時ディレクトリに作り、終わったら消す）を渡します。`VITE_SITE_URL` はビルドに、`PRODUCTION_D1_ID` は `cloudflare.config.ts`（D1 の紐付け）と、マイグレーションに渡ります。初回のデプロイでは、この2つもシークレットとしてアップロードされました（Worker は使いません）。消すかは、運用の手順で決めます。
 
 ### 4. デプロイする
 
@@ -74,7 +74,7 @@ pnpm run deploy
 1. 変数のファイルを検査する（未設定、`BETTER_AUTH_URL` と `VITE_SITE_URL` の不一致、`PRODUCTION_D1_ID` が UUID でない、のどれかなら、ここで止まる）
 2. `vite build --mode production` で、必ず build し直す
 3. 本番の D1 にマイグレーションを当てる
-4. `cf deploy --prebuilt --mode production --secrets-file .secrets/production.env`
+4. `cf deploy --prebuilt --mode production --secrets-file <7つのシークレットだけの一時ファイル>`
 
 マイグレーションを先に当てるのは、追加だけの変更なら、前の版のコードが動いたまま済むためです。列の削除や名前の変更は、2回に分けてデプロイします。
 
@@ -104,7 +104,7 @@ Workers には上限（`usage_block`）を付けません。上限に達する�
 
 ### 6. デプロイ後に本番で確かめる
 
-- `curl -I http://<本番のホスト>/` が https へリダイレクトされるか。http のまま応答が返るなら、ゲストの Cookie に `Secure` が付かない恐れがあります（CLAUDE.md の「本番の準備」）。
+- `curl -I http://<本番のホスト>/` が https へリダイレクトされるか。workers.dev では、http のまま 200 が返ることを確かめました。ゲストの Cookie の `Secure` は、リクエストの URL でなく `BETTER_AUTH_URL` で決めているので、http で開いた人の Cookie は、ブラウザが受け取りません（`Secure` のない Cookie が平文で流れるよりよいため）。
 - `/api/pots` に `cf-connecting-ip` が付いて届くか。付かないと、全員が1つの枠を共有し、すぐ `429` になります。
 - ログインできるか（GitHub と Google の両方）。ログインの失敗は、画面に「ログインできませんでした」と出ます。
 - 2人の鍋を、最後まで遊べるか。

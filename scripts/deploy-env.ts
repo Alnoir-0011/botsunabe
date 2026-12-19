@@ -12,6 +12,19 @@ export const requiredProductionVariables = [
   "VITE_SITE_URL",
 ] as const;
 
+// ビルドと設定にだけ使う値。cf deploy --secrets-file は、ファイルにある全部のキーをシークレットとしてアップロードするので、渡すファイルから除く
+const buildOnlyVariables = ["VITE_SITE_URL", "PRODUCTION_D1_ID"];
+
+export function pickWorkerSecrets(
+  variables: Record<string, string | undefined>,
+): Record<string, string> {
+  return Object.fromEntries(
+    requiredProductionVariables
+      .filter((name) => !buildOnlyVariables.includes(name))
+      .map((name) => [name, variables[name] ?? ""]),
+  );
+}
+
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 変数の値は、エラーに含めない。シークレットが端末のログに残るため

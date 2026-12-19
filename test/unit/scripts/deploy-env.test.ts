@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parseProductionVariables,
+  pickWorkerSecrets,
   requiredProductionVariables,
 } from "../../../scripts/deploy-env.ts";
 
@@ -54,5 +55,39 @@ describe("本番の変数の検査", () => {
   ])("PRODUCTION_D1_ID が UUID でない（%s）なら拒否する", (_name, value) => {
     const variables = { ...validVariables(), PRODUCTION_D1_ID: value };
     expect(() => parseProductionVariables(variables)).toThrow("UUID");
+  });
+});
+
+describe("Worker にアップロードするシークレットの選択", () => {
+  it("ビルドと設定にだけ使う値（VITE_SITE_URL、PRODUCTION_D1_ID）を含めない", () => {
+    expect(Object.keys(pickWorkerSecrets(validVariables()))).not.toEqual(
+      expect.arrayContaining(["VITE_SITE_URL"]),
+    );
+    expect(Object.keys(pickWorkerSecrets(validVariables()))).not.toEqual(
+      expect.arrayContaining(["PRODUCTION_D1_ID"]),
+    );
+  });
+
+  it("残りの7つのシークレットを、値そのままで含める", () => {
+    const secrets = pickWorkerSecrets(validVariables());
+
+    expect(Object.keys(secrets).sort()).toEqual(
+      [
+        "OPENAI_API_KEY",
+        "BETTER_AUTH_SECRET",
+        "BETTER_AUTH_URL",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_CLIENT_SECRET",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+      ].sort(),
+    );
+    expect(secrets.BETTER_AUTH_URL).toBe(siteUrl);
+  });
+
+  it("変数のファイルにあるそれ以外のキーを含めない", () => {
+    const secrets = pickWorkerSecrets({ ...validVariables(), UNRELATED: "x" });
+
+    expect(secrets).not.toHaveProperty("UNRELATED");
   });
 });

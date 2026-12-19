@@ -202,13 +202,13 @@ describe("未ログインで開く（ゲストの奉行）", () => {
     expect(setCookie).toContain("Max-Age=86400");
   });
 
-  it("https では Secure を付ける", async () => {
+  it("リクエストが https でも、公開するオリジン（BETTER_AUTH_URL）が http なら Secure を付けない", async () => {
     const response = await openPot({
       origin: "https://example.com",
       body: { ...validSettings, nickname: "ゲスト太郎" },
     });
 
-    expect(response.headers.getSetCookie()[0]).toContain("Secure");
+    expect(response.headers.getSetCookie()[0]).not.toContain("Secure");
   });
 
   it("Durable Object には、ゲストトークンそのものでなくダイジェストだけを保存する", async () => {

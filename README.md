@@ -27,15 +27,15 @@
 
 | 手札置き場 | 没鍋を開く | 待合 |
 | - | - | - |
-| 画像を貼る | 画像を貼る | 画像を貼る |
+|<img width="300" alt="01-手札置き場" src="https://github.com/user-attachments/assets/fed24e80-564e-4e14-a418-22e67b5fa8d3" />|<img width="300" alt="02-没鍋を開く" src="https://github.com/user-attachments/assets/467ab54d-6eff-4a55-b300-1f613c43b242" />|<img width="300" alt="03-待合" src="https://github.com/user-attachments/assets/7cd9f5fe-37ce-4bc9-a342-1eab4d11ef19" />|
 
 | 札を引く | 味付けの投票 | 実食 |
 | - | - | - |
-| 画像を貼る | 画像を貼る | 画像を貼る |
+|<img width="300" alt="04-札を引く" src="https://github.com/user-attachments/assets/e010697c-6fa3-4217-9094-488914cd3816" />|<img width="300" alt="05-味付けの投票" src="https://github.com/user-attachments/assets/838aa2ce-7fd7-45c4-bbf7-2707887f68bf" />|<img width="300" alt="06-実食" src="https://github.com/user-attachments/assets/a632a7d1-08b2-42ac-a114-5e8d1675b0ac" />|
 
 | 結果 | 札を持ち帰る | 鍋の記録 |
 | - | - | - |
-| 画像を貼る | 画像を貼る | 画像を貼る |
+|<img width="300" alt="07-結果" src="https://github.com/user-attachments/assets/38dd0132-e875-43d8-8e56-cd11924e143d" />|<img width="300" alt="08-札を持ち帰る" src="https://github.com/user-attachments/assets/d91cff04-5bcd-4d80-b8b5-861bb913ee25" />|<img width="300" alt="09-鍋の記録" src="https://github.com/user-attachments/assets/5924af51-871e-46d5-9c14-d71587116f04" />|
 
 ## その他機能
 

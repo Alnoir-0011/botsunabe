@@ -20,15 +20,17 @@ if (!existsSync(variablesFile)) {
   );
 }
 const variables = parseEnv(readFileSync(variablesFile, "utf8"));
-const { siteUrl, databaseId, measurementId } = parseProductionVariables(variables);
+const { siteUrl, databaseId, measurementId, siteVerification } =
+  parseProductionVariables(variables);
 
 // 本番の D1 の ID は、cloudflare.config.ts が環境変数から読む。
 // シェルの環境変数を引き継ぎ、ビルドと設定にだけ使う値を足す。
-// 測定 ID を空でも必ず渡すのは、シェルや .env の値が、意図せず本番のビルドに入らないため
+// 測定 ID と確認コードを空でも必ず渡すのは、シェルや .env の値が、意図せず本番のビルドに入らないため
 const env = {
   ...process.env,
   VITE_SITE_URL: siteUrl,
   VITE_GA_MEASUREMENT_ID: measurementId,
+  VITE_GOOGLE_SITE_VERIFICATION: siteVerification,
   PRODUCTION_D1_ID: databaseId,
 };
 

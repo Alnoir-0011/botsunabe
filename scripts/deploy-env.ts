@@ -1,4 +1,5 @@
 import { parseSiteUrl } from "./site-url.ts";
+import { parseSiteVerification } from "./site-verification.ts";
 
 export const requiredProductionVariables = [
   "OPENAI_API_KEY",
@@ -35,6 +36,7 @@ export function parseProductionVariables(variables: Record<string, string | unde
   siteUrl: string;
   databaseId: string;
   measurementId: string;
+  siteVerification: string;
 } {
   const missing = requiredProductionVariables.filter((name) => !variables[name]);
   if (missing.length > 0) {
@@ -56,5 +58,10 @@ export function parseProductionVariables(variables: Record<string, string | unde
   if (measurementId !== "" && !measurementIdPattern.test(measurementId)) {
     throw new Error("VITE_GA_MEASUREMENT_ID が測定 ID（G-XXXXXXXXXX）の形ではありません");
   }
-  return { siteUrl, databaseId, measurementId };
+  return {
+    siteUrl,
+    databaseId,
+    measurementId,
+    siteVerification: parseSiteVerification(variables.VITE_GOOGLE_SITE_VERIFICATION),
+  };
 }

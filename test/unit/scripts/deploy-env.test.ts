@@ -23,6 +23,7 @@ describe("本番の変数の検査", () => {
       siteUrl,
       databaseId,
       measurementId: "",
+      siteVerification: "",
     });
   });
 
@@ -86,6 +87,22 @@ describe("GA4 の測定 ID", () => {
   });
 });
 
+describe("Search Console の確認コード（本番の変数）", () => {
+  const code = "abcDEF0123456789_-abcDEF0123456789_-XYZ";
+
+  it("設定されていれば、そのまま返す", () => {
+    const variables = { ...validVariables(), VITE_GOOGLE_SITE_VERIFICATION: code };
+
+    expect(parseProductionVariables(variables).siteVerification).toBe(code);
+  });
+
+  it("確認コードの形でなければ、デプロイ前に拒否する", () => {
+    const variables = { ...validVariables(), VITE_GOOGLE_SITE_VERIFICATION: "<meta>" };
+
+    expect(() => parseProductionVariables(variables)).toThrow("VITE_GOOGLE_SITE_VERIFICATION");
+  });
+});
+
 describe("Worker にアップロードするシークレットの選択", () => {
   it("ビルドと設定にだけ使う値（VITE_SITE_URL、PRODUCTION_D1_ID）を含めない", () => {
     expect(Object.keys(pickWorkerSecrets(validVariables()))).not.toEqual(
@@ -118,9 +135,11 @@ describe("Worker にアップロードするシークレットの選択", () => 
       ...validVariables(),
       UNRELATED: "x",
       VITE_GA_MEASUREMENT_ID: "G-ABC123DEF4",
+      VITE_GOOGLE_SITE_VERIFICATION: "abcDEF0123456789_-abcDEF0123456789_-XYZ",
     });
 
     expect(secrets).not.toHaveProperty("UNRELATED");
     expect(secrets).not.toHaveProperty("VITE_GA_MEASUREMENT_ID");
+    expect(secrets).not.toHaveProperty("VITE_GOOGLE_SITE_VERIFICATION");
   });
 });

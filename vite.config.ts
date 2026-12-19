@@ -4,6 +4,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { parseSiteUrl } from "./scripts/site-url.ts";
+import { parseSiteVerification } from "./scripts/site-verification.ts";
 
 // 本番のビルドで止めるのは、og:image の絶対 URL が未設定のまま公開すると、共有のプレビューに画像が出ないため。
 // 開発とテストのビルドは止めない
@@ -15,6 +16,29 @@ function requireSiteUrl(): Plugin {
       if (config.mode === "production") {
         parseSiteUrl(config.env.VITE_SITE_URL);
       }
+    },
+  };
+}
+
+// index.html に直接書かず、変数から足すのは、確認コードを Git に入れないため。
+// %VITE_...% の置換にしないのは、未設定のときに空の meta が残り、未定義の警告も出るため
+function injectSiteVerification(): Plugin {
+  let code = "";
+  return {
+    name: "inject-site-verification",
+    configResolved(config) {
+      code = parseSiteVerification(config.env.VITE_GOOGLE_SITE_VERIFICATION);
+    },
+    transformIndexHtml() {
+      return code
+        ? [
+            {
+              tag: "meta",
+              attrs: { name: "google-site-verification", content: code },
+              injectTo: "head",
+            },
+          ]
+        : [];
     },
   };
 }
@@ -32,6 +56,7 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     requireSiteUrl(),
+    injectSiteVerification(),
     tanstackRouter({
       target: "react",
       routesDirectory: "./src/client/routes",

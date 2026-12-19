@@ -59,6 +59,7 @@ GOOGLE_CLIENT_SECRET=
 PRODUCTION_D1_ID=<terraform output d1_database_id の値>
 VITE_SITE_URL=https://botsunabe.<アカウントのサブドメイン>.workers.dev
 VITE_GA_MEASUREMENT_ID=   # 任意。空なら GA を使わない
+VITE_GOOGLE_SITE_VERIFICATION=   # 任意。空なら Search Console の meta を出さない
 ```
 
 `cf deploy --secrets-file` は、渡したファイルの全部のキーを、シークレットとしてアップロードします。そのため `pnpm run deploy` は、このファイルをそのまま渡さず、Worker のシークレットの7つだけを書いた一時ファイル（JSON。自分だけが読める一時ディレクトリに作り、終わったら消す）を渡します。`VITE_SITE_URL` はビルドに、`PRODUCTION_D1_ID` は `cloudflare.config.ts`（D1 の紐付け）と、マイグレーションに渡ります。初回のデプロイでは、この2つもシークレットとしてアップロードされました（Worker は使いません）。消すかは、運用の手順で決めます。
@@ -74,6 +75,10 @@ GA4 を使うときだけ、次を行います。使わない間は、`VITE_GA_M
    - データ保持を最短（2か月）にします。プライバシーポリシーが2か月と書いています。
 3. 測定 ID を `.secrets/production.env` の `VITE_GA_MEASUREMENT_ID` に書き、デプロイします。測定 ID は公開される値で、画面のバンドルに入ります（Worker のシークレットにはなりません）。
 4. 本番を開き、GA4 のリアルタイムで、`page_view` が届くことと、経路の型（`/join/:inviteToken` など）だけが記録され、招待トークンや鍋の ID が含まれないことを確かめます。
+
+### Search Console のサイト所有権の確認
+
+Search Console の「HTML タグ」で所有権を確認するときは、表示された `<meta name="google-site-verification" content="…">` の `content` の値だけを、`.secrets/production.env` の `VITE_GOOGLE_SITE_VERIFICATION` に書き、デプロイします。確認コードは公開される値で、画面の HTML に入ります（Worker のシークレットにはなりません）。デプロイしたあと、Search Console の「確認」を押します。確認が済んでも、コードは消さないでください（消すと、所有権が外れます）。
 
 ### 4. デプロイする
 

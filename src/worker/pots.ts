@@ -3,10 +3,10 @@ import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import * as z from "zod";
 import { type CardInput, parseCard } from "../shared/card.ts";
-import { uuidPattern } from "../shared/pot-hand.ts";
+import { type HandoverView, uuidPattern } from "../shared/pot-hand.ts";
 import {
   drawnCardPolicies,
   inviteTokenPattern,
@@ -171,10 +171,7 @@ async function getCredential(c: Context, potId: string): Promise<PotCredential> 
   if (user) {
     return { userId: user.id };
   }
-  const cookieToken = getCookie(c, guestCookieName(potId));
-  return {
-    guestToken: cookieToken && guestTokenPattern.test(cookieToken) ? cookieToken : undefined,
-  };
+  return { guestToken: getGuestToken(c, potId) };
 }
 
 // 他人の札と存在しない札を区別しないのは、他人の札の存在を知らせないため
@@ -240,6 +237,13 @@ async function resolveParticipant(
     },
     guestToken,
   };
+}
+
+// 形の違う Cookie を捨てるのは、getCredential の説明のとおり。
+// ログイン中も読むのは、引き継ぎ（F-13）が、ログイン後の画面で、ゲストだった自分の札を扱うため
+function getGuestToken(c: Context, potId: string): string | undefined {
+  const cookieToken = getCookie(c, guestCookieName(potId));
+  return cookieToken && guestTokenPattern.test(cookieToken) ? cookieToken : undefined;
 }
 
 function setGuestCookie(c: Context, potId: string, guestToken: string) {
@@ -547,6 +551,63 @@ export const pots = new Hono()
       return notFound(c);
     }
     return result === "started" ? conflict(c) : c.body(null, 204);
+  })
+  // Cookie の不一致、引き継ぎ済み、存在しない鍋は、理由を分けずに 404
+  .get("/:potId/handover", limitReadRate, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    const guestToken = getGuestToken(c, potId);
+    if (!pot || guestToken === undefined) {
+      return notFound(c);
+    }
+    const found = await pot.getHandover(guestToken);
+    switch (found.result) {
+      case "found":
+        return c.json({ cards: found.titles.map((title) => ({ title })) } satisfies HandoverView);
+      case "notFound":
+        return notFound(c);
+      case "notFinished":
+        return conflict(c);
+    }
+  })
+  // 409 の理由（結果になっていない、すでにこの鍋の参加者、札の持ち主の競合）を分けないのは、参加や開始の 409 と同じ方針
+  .post("/:potId/handover", limitCardRate, async (c) => {
+    const potId = c.req.param("potId");
+    const pot = findPot(potId);
+    if (!pot) {
+      return notFound(c);
+    }
+    const user = await getUser(c.req.raw.headers);
+    if (!user) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const guestToken = getGuestToken(c, potId);
+    if (guestToken === undefined) {
+      return notFound(c);
+    }
+    const result = await pot.claimGuest({ userId: user.id, guestToken });
+    switch (result.result) {
+      case "claimed":
+        deleteCookie(c, guestCookieName(potId), { path: guestCookiePath(potId) });
+        return c.json({ count: result.count });
+      case "notFound":
+        return notFound(c);
+      case "notFinished":
+      case "alreadyMember":
+      case "conflict":
+        return conflict(c);
+      case "failed":
+        return c.json({ error: "Internal Server Error" }, 500);
+    }
+  })
+  // 参加者の行は消さない。引き継がずに離れるゲストが、共用の端末に残した Cookie で、次にログインした人へ札を引き継がせないため、
+  // 端末の Cookie だけを消す。DO を呼ばず、Cookie のない人にも 204 を返すので、鍋の存在は分からない
+  .delete("/:potId/guest-session", limitReadRate, (c) => {
+    const potId = c.req.param("potId");
+    if (potIdPattern.test(potId)) {
+      deleteCookie(c, guestCookieName(potId), { path: guestCookiePath(potId) });
+    }
+    return c.body(null, 204);
   })
   .post("/:potId/members", limitJoinRate, limitBody, async (c) => {
     const potId = c.req.param("potId");

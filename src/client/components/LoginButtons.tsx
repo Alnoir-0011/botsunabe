@@ -37,9 +37,11 @@ function toLoginErrorPath(returnTo: string) {
 
 type Props = {
   returnTo: string;
+  // 設定画面を経由させないのは、ゲストの引き継ぎ（S-08）で、設定画面に止まった人が、札を引き継がないまま離れるため
+  skipWelcome?: boolean;
 };
 
-export function LoginButtons({ returnTo }: Props) {
+export function LoginButtons({ returnTo, skipWelcome = false }: Props) {
   const toast = useToast();
   const [movingTo, setMovingTo] = useState<ProviderId>();
 
@@ -62,7 +64,7 @@ export function LoginButtons({ returnTo }: Props) {
         provider,
         callbackURL: withLoginSuccess(returnTo),
         errorCallbackURL: toLoginErrorPath(returnTo),
-        newUserCallbackURL: withLoginSuccess(toWelcomePath(returnTo)),
+        newUserCallbackURL: withLoginSuccess(skipWelcome ? returnTo : toWelcomePath(returnTo)),
       })
       .then(
         ({ error }) => !error,

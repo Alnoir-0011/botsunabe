@@ -2,6 +2,7 @@ import type { CardInput } from "../../shared/card.ts";
 import type {
   BringCardsInput,
   HandCardView,
+  HandoverView,
   HandView,
   UsedCardView,
 } from "../../shared/pot-hand.ts";
@@ -180,4 +181,29 @@ export async function voteSeasoning(potId: string, seasoning: SeasoningId): Prom
   if (!response.ok) {
     throw new PotsApiError(response.status);
   }
+}
+
+export async function fetchHandover(potId: string, signal?: AbortSignal): Promise<HandoverView> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/handover`, { signal });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+  return response.json();
+}
+
+export async function claimHandover(potId: string): Promise<{ count: number }> {
+  const response = await fetch(`/api/pots/${encodeURIComponent(potId)}/handover`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new PotsApiError(response.status);
+  }
+  return response.json();
+}
+
+// 失敗を握りつぶすのは、Cookie を消せなくても、離れる操作を止めないため
+export async function leaveAsGuest(potId: string): Promise<void> {
+  await fetch(`/api/pots/${encodeURIComponent(potId)}/guest-session`, { method: "DELETE" }).catch(
+    () => undefined,
+  );
 }

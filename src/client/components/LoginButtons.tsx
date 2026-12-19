@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { authClient } from "../lib/authClient.ts";
 import { toLoginErrorMessage } from "../lib/loginErrorMessage.ts";
 import { useToast } from "../lib/toast.ts";
+import { LegalConsentNote } from "./LegalConsentNote.tsx";
 import { Spinner } from "./Spinner.tsx";
 
 const providers = [
@@ -98,6 +99,7 @@ export function LoginButtons({ returnTo, skipWelcome = false }: Props) {
           )}
         </button>
       ))}
+      <LegalConsentNote />
     </div>
   );
 }

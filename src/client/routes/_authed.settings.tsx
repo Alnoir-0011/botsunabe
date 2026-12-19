@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { pageHead } from "../lib/pageTitle.ts";
 import { parseReturnTo } from "../lib/parseReturnTo.ts";
 import { SettingsScreen } from "../screens/SettingsScreen.tsx";
 
@@ -12,5 +13,6 @@ export const Route = createFileRoute("/_authed/settings")({
       returnTo: returnTo === "/" ? undefined : returnTo,
     };
   },
+  head: () => pageHead("設定"),
   component: SettingsScreen,
 });

@@ -153,6 +153,18 @@ describe("S-03 参加", () => {
   });
 });
 
+describe("S-03 参加（規約への同意）", () => {
+  it("「参加する」を押すと、利用規約とプライバシーポリシーに同意したものとみなす旨を出す", async () => {
+    renderJoin();
+
+    const note = (await screen.findByText(/「参加する」を押すと、/)).closest("p");
+
+    expect(note).toHaveTextContent(
+      "「参加する」を押すと、利用規約とプライバシーポリシーに同意したものとみなします。",
+    );
+  });
+});
+
 describe("S-03 参加（ゲスト）", () => {
   it("ニックネームの入力欄と、ログインの選択肢を出す", async () => {
     renderJoin();

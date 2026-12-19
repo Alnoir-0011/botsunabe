@@ -8,6 +8,7 @@ import {
   potLimits,
 } from "../../shared/pot-settings.ts";
 import { parseUserName, type UserNameError } from "../../shared/user-name.ts";
+import { LegalConsentNote } from "../components/LegalConsentNote.tsx";
 import { NicknameField } from "../components/NicknameField.tsx";
 import { Screen } from "../components/Screen.tsx";
 import { SessionCheckFailed } from "../components/SessionCheckFailed.tsx";
@@ -206,6 +207,7 @@ export function OpenPotScreen() {
           />
         )}
         {failure !== undefined && <p role="alert">{failure}</p>}
+        <LegalConsentNote action="鍋を開く" />
         <button
           type="submit"
           className="flex w-full items-center justify-center gap-2 rounded-2xl bg-accent py-3.5 text-lg font-bold text-accent-ink hover:brightness-110 disabled:opacity-60"

@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { FixedActionBar } from "../components/FixedActionBar.tsx";
+import { LegalLinks } from "../components/LegalLinks.tsx";
 import { SessionGate } from "../components/SessionGate.tsx";
 
 const steps = [
@@ -78,6 +79,7 @@ export function RootScreen() {
             )
           }
         </SessionGate>
+        <LegalLinks />
       </FixedActionBar>
     </>
   );

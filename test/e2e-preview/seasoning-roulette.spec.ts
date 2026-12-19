@@ -1,5 +1,6 @@
 import { type Browser, expect, type Page } from "@playwright/test";
-import { test, uniqueIp } from "../e2e/support/test.ts";
+import { uniqueIp } from "../e2e/support/test.ts";
+import { test } from "./support/test.ts";
 
 test.use({ viewport: { width: 360, height: 640 } });
 

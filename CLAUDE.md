@@ -110,7 +110,8 @@ pnpm run db:generate
     - `curl -I http://<本番のホスト>/` で、http が https へリダイレクトされるか。http のまま応答が返るなら、ゲストの Cookie（`pots.ts` の `secure`）がリクエスト URL の https だけを根拠にしているため、`Secure` が付かない恐れがある。その場合は `BETTER_AUTH_URL` を根拠にそろえる
     - `/api/pots` に `cf-connecting-ip` が付いて届くか。付かないと、全員が `unknown` の1つの枠を共有し、すぐ `429` になる（dev では、ヘッダーなしだと `unknown` に集まることを確かめた）
   - ログインのレート制限の方式を決める（Cloudflare 側で制限するか、better-auth の `rateLimit` を D1 に保存して有効にするか）。better-auth の既定は、ログインの開始が IP ごとに10秒で3回なので、同じ Wi-Fi の4人が同時にログインできる値にする
-  - 利用規約に、ログインで保存する情報（メールアドレス、アイコン画像の URL、IP アドレス、User-Agent）を書く
+  - 利用規約・プライバシーポリシー（`/terms`、`/privacy`）の本文は書いてある（「利用規約とプライバシーポリシー」の章）。公開前に、本人が内容を確認する（法的な確認は受けていない）。制定日（`src/client/lib/legal.ts` の `enactedOn`）を公開日に直す。GA4 のデータ保持を2か月に設定する（ポリシーの第6条・第8条が、2か月と書いている）
+  - 本番のビルドに `VITE_SITE_URL`（本番のオリジン。https）を渡す方法を決める（未設定の本番ビルドは失敗する）。GA を使うなら `VITE_GA_MEASUREMENT_ID` も同じ。GA4 の管理画面で、拡張計測機能（特に「ページの変化に基づくブラウザ履歴イベント」）と Google シグナルをオフ、データ保持を最短（2か月）にする
 
 ### 画面
 
@@ -136,6 +137,8 @@ pnpm run db:generate
 | S-10 鍋の記録 | `/history/$recordId` |
 | S-11 設定 | `/settings` |
 | S-12 ログイン | `/login` |
+| 利用規約 | `/terms`（未ログインでも開ける） |
+| プライバシーポリシー | `/privacy`（未ログインでも開ける） |
 
 - 画面を作る・直すときは、実装の前に、Issue の「画面イメージ」の画像を取得して見ます。`gh issue view` は画像を `<img src="https://github.com/user-attachments/assets/<id>">` の文字列でしか返しません。`curl -sL -H "Authorization: token $(gh auth token)" -o <保存先>.png <URL>` で取得し、画像を開いて確かめます（トークンを出力しません。保存先は Git の外に置きます）。画像にある見出し、件数、補足の文言、並び、色は、API の形（件数を返すかなど）にも影響するので、API の設計より前に見ます。取得できないときは、推測で補わず、先に確認します
 - `src/client/routes/` には経路の定義だけを置き、画面は `src/client/screens/` に置きます
@@ -197,13 +200,13 @@ pnpm run db:generate
 - 動きを減らす設定の人には、出入りの透明度の変化を省略します（`motion-safe:`）
 - Base UI の Toast は、`Toaster`（購読する側）がない間の `add` を捨てます。今は `Toaster` が `AppLayout` の子なので届きます。`Toaster` を `AppLayout` の外へ移すときは、先に出したメッセージが落ちないかを確かめます
 - Base UI の Toast の閉じるボタンは、ビューポートにホバーもフォーカスもないとき `aria-hidden` です。キーボードでは、Tab でトースト本体、閉じるボタンの順に移って、Enter で閉じます。F6 は、領域へ移る近道です。閉じるボタンの見た目の文字は「閉じる」で、名前（`aria-label`）は「<メッセージ>を閉じる」です（複数出ているとき、読み上げで見分けるため）。種類だけが違う同じ文言のトーストは、名前が同じになります。出し直しで `close` を呼ぶので、閉じるボタンにフォーカスがあるときに同じメッセージを出し直すと、フォーカスが移ります
-- 外部への通信や `<style>` の実行時の注入はなく、CSP に違反しません（preview の E2E で確かめています）
+- 外部への通信は、測定 ID を設定したときの Google アナリティクス（「サイトのメタデータと計測」の章）だけです。`<style>` の実行時の注入はなく、CSP に違反しません（preview の E2E で確かめています）
 - 画面の中で `role="alert"` を探すテストは、トーストの領域（`region`「通知」）と混ざらないように、`within(screen.getByRole("main"))` で範囲を絞ります
 
 #### セキュリティヘッダー
 
 - `_headers` は build・preview・デプロイで適用され、開発サーバーには適用されません。`_headers`、フォント、CSS の読み込み方を変えたら、preview の E2E で確かめます
-- CSP は `default-src 'self'` を起点にしています。外部の読み込み先やインラインのスクリプト・スタイルが必要になったら、先に理由を添えて確認します
+- CSP は `default-src 'self'` を起点にしています。外部の読み込み先は、Google アナリティクスの分（`script-src` に `https://www.googletagmanager.com`、`connect-src` に `https://www.googletagmanager.com` `https://*.google-analytics.com` `https://*.google.com`、`img-src` に `https://www.googletagmanager.com` `https://*.google-analytics.com`）だけです。Google の公式の CSP の案内（広告機能を使わない GA）に合わせています。広告機能（Google Ads との連携など）を使うときは、許可先が増えるので、公式の案内を確かめ直します。外部の読み込み先やインラインのスクリプト・スタイルが必要になったら、先に理由を添えて確認します
 - アセットは小さくても `data:` で埋め込みません（`vite.config.ts` の `assetsInlineLimit: 0`）
 - `Referrer-Policy` は `same-origin` です。`no-referrer` にすると、同じオリジンへのフォーム送信でも `Origin` が `null` になります
 - `form-action 'self'` があるため、フォーム送信から GitHub などへリダイレクトする方式は、ブラウザに止められる可能性があります。今のログインは JavaScript で認可画面へ移動するので、止められません（preview で確認済み）。許可先を足すときは、`https:` ではなく相手のオリジンに限ります
@@ -516,6 +519,39 @@ S-09 に、ログインユーザーが参加した過去の鍋を、新しい順
 - 札の文は React の既定の描画だけで出し、`dangerouslySetInnerHTML` は使いません。改行は `whitespace-pre-line` で見せます
 - トーストの `role="dialog"` と、モーダルの `role="dialog"` は同じです。テストでモーダルを探すときは、名前（「札を作る」「札を編集」）を付けます
 
+### サイトのメタデータと計測
+
+- `index.html` に、`description`、`theme-color`（ライトとダークの2本）、アイコン（`favicon.ico`、`favicon-32x32.png`、`apple-touch-icon.png`）、OGP と Twitter Card（`summary_large_image`、画像 `public/og-image.png`）を置きます。画像は、あなたが用意した素材です。PWA 化はしないので、`manifest` は置きません
+- `og:image` の絶対 URL は、`index.html` の `%VITE_SITE_URL%` を Vite が埋めます。**本番のビルド（`vite build`、mode `production`）は、`VITE_SITE_URL` が未設定、https でない（localhost を除く）、オリジンだけでない（末尾の `/` やパスがある）と失敗します**（`scripts/site-url.ts` の `parseSiteUrl` を、`vite.config.ts` の `requireSiteUrl` が呼ぶ）。開発のビルドと開発サーバーでは、未設定なら空文字になり、`og:image` は相対パスです。preview の E2E は、`e2e:preview-server` で `VITE_SITE_URL=http://localhost:4174` を渡します
+- `og:url` と `canonical` は置きません。`index.html` が全経路で共通で、招待URLなどの共有でも、トップを指してしまうためです
+- 画面ごとの `<title>` は、各経路の `head: () => pageHead("<画面名>")`（`src/client/lib/pageTitle.ts`）で付け、`__root.tsx` の `HeadContent` が出します（TanStack Router 公式の方法）。題名は「<画面名> - 没鍋」で、トップと定義していない URL は「没鍋」です。`index.html` に `<title>` を置かないのは、React が別の `<title>` を足して2つになり、`document.title` が先頭の古いほうを読むためです（preview の E2E が検出します）。画面の途中の段階（鍋の部屋の待合、引く、結果）では、題名は変わりません
+- `public/robots.txt` は `/api/` だけを拒否します。検索に載せたくない経路（`/join/*`、`/pots/*`、`/cards`、`/history`、`/history/*`、`/settings`、`/login`）には、`public/_headers` で `X-Robots-Tag: noindex` を付けます。robots.txt で拒否しないのは、拒否するとクローラーが noindex を読めないためです。トップ、`/terms`、`/privacy` には付けません。SPA の既定の応答（`notFoundHandling`）で、定義していない URL にも `index.html` が `200` で返るので、404 は検索エンジンから見分けられません。受け入れています
+- 規約への導線は、トップの画面下に固定したバーの中の、ログインの案内の下（`LegalLinks`。ログイン中も出す。「© botsunabe」のコピーライト表記を、リンクの下に添える）と、同意の文言（`LegalConsentNote`）です。同意の文言は、「ログインすると、利用規約とプライバシーポリシーに同意したものとみなします。」（`LoginButtons` に入っているので、ログイン画面、参加（S-03）、ゲストの引き継ぎ（S-08）に出る）と、「「鍋を開く」を押すと、…」（S-02）、「「参加する」を押すと、…」（S-03 のゲストの入力欄）です。チェックボックスは付けません（手順を増やさないため）。リンクは、入力中の画面から離れないよう、別のタブで開く `<a>` です。札を作るモーダルからは、リンクしていません。`NotFoundScreen` には「トップへ戻る」があります
+
+#### 利用規約とプライバシーポリシー
+
+- 本文は、kiyaku.jp のひな型（無料・商用利用可。汎用の利用規約と、プライバシーポリシー）を土台に、没鍋に合わせて書いています。ひな型の利用料金、登録の承認、開示手数料（1,000円）は、無料のサービスなので外しています。運営者の名前、窓口、制定日は `src/client/lib/legal.ts` にあります。窓口はメールアドレスだけで、住所は載せません。管轄は「東京地方裁判所」（第一審の専属的合意管轄）です
+- 本文には、実装と食い違うと困る事実が入っています。次を変えたら、`PrivacyScreen.tsx` / `TermsScreen.tsx` も直します
+  - 取得する情報: `src/worker/db/auth-schema.ts`（メール、表示名、アイコン URL、IP、User-Agent）、ゲストの Cookie。アクセストークンは保存しない（`databaseHooks.account`）
+  - OpenAI に送る内容: 引かれた札（タイトル、一言説明、没になった理由）、味付け、生成された一品の文（Moderation）。名前、メール、ユーザー ID、鍋の識別子は送らない（`simmer-prompt.ts`）。`store: false`。OpenAI の説明どおり、不正利用の監視のために最長30日間保持されうる（公式ドキュメントで確認済み。変わりうるので、公開前に見直す）
+  - 保存期間: 待合の削除（`waitingTimeoutMinutes`。本文は定数から出す）、開始後24時間（`playingTimeoutMs`）、結果から1時間（`finishedTimeoutMs`）、全員が離れて5分（`closeAfterAllLeftMs`）、セッション7日。これらの数値は、Worker の定数なので、本文には手で書いています
+  - GA: 送る内容は「サイトのメタデータと計測」の章。データ保持の2か月は、GA4 の管理画面の設定
+  - Cookie: ログイン（7日）、ゲスト（24時間）、GA（`_ga`、`_ga_*`）
+  - 外部の事業者の所在国（OpenAI、Cloudflare、Google、GitHub はすべてアメリカ合衆国と書いている）と、外部の事業者に残る通信の記録（IP など。ゲストも同じ）。事業者を足す・変えるときは、第6条と第8条を直す。「外国にある第三者への提供」の法的な整理（所在国の制度の説明が要るか）は、確認を受けていない
+- 「退会」の画面と、データの削除の機能は、まだありません。本文は、問い合わせ窓口への連絡で受け付ける形にしています（ユーザーを消す機能を作ったら、規約の第10条とポリシーの第11条を直す）
+- 本文の下には、画面下に固定した「トップへ戻る」（`LegalDocument`。`FixedActionBar`）を出します。本文の末尾の余白（`h-24`）で、「以上」が覆われないようにしています
+- 損害賠償の上限は設けていません（無料のため）。法的な確認は、受けていません
+
+#### Google アナリティクス（GA4）
+
+- `src/client/lib/analytics.ts` の `initAnalytics(router, measurementId)` を `main.tsx` が呼びます。`VITE_GA_MEASUREMENT_ID` が未設定か空なら、スクリプトも `dataLayer` も作らず、通信しません（開発、テスト、E2E の開発サーバー）。測定 ID は公開される値です
+- インラインのスニペットは CSP で動かないので、`gtag/js` はスクリプト要素を動的に足して読み込み、`window.gtag` はコードで定義します。`gtag` は、配列でなく `arguments` オブジェクトを `dataLayer` に積む必要があるため、`biome-ignore` を付けています
+- 設定は `send_page_view: false`、`allow_google_signals: false`、`allow_ad_personalization_signals: false` です。同意バナーは出しません（プライバシーポリシーで通知する方針。法的な要件を満たすかは、公開前に本人が確認する）
+- **送るのは、経路の型だけです**（`/join/:inviteToken`、`/pots/:potId`、`/history/:recordId`。定義していない URL は `/not-found`）。実際の URL には、招待トークン（定員まで参加できる鍵）と鍋の ID が入るためです。ルーターの `onResolved` で、パスが変わったときだけ、`gtag('set', { page_location, page_referrer, page_title })` のあとに `page_view` を送ります。`set` で上書きするのは、拡張計測のイベントも、ブラウザの URL をそのまま持ち込むためです。検索パラメーターと `#` 以降は、含めません
+- `page_referrer` は、初回は外部のサイトのオリジンだけ（同じオリジンは空）、2回目以降は前の画面の型です。札の中身、名前、鍋・ユーザーの ID は送りません。カスタムイベントは送りません
+- コードでは防げないので、GA4 の管理画面で、**拡張計測機能（特に「ページの変化に基づくブラウザ履歴イベント」）をオフ**にします。オンのままだと、生の URL で `page_view` が送られうるためです
+- テスト: `test/unit/client/lib/analytics.test.tsx`（型への置き換え、トークンを含めないこと、ID 未設定で何もしないこと）、`test/e2e-preview/metadata.spec.ts`（CSP に止められないこと、dataLayer の内容）、`test/e2e/analytics.spec.ts`（開発サーバーで通信しないこと）。preview の E2E は、ダミーの測定 ID（`G-E2ETEST000`）でビルドし、Google への通信を `test/e2e-preview/support/test.ts` で差し替えます（`gtag.js` の中身は空なので、送信そのものは確かめていません）
+
 ### DB とマイグレーション
 
 DB へのアクセスには Drizzle ORM を使います。スキーマを TypeScript で書き、`pnpm run db:generate` で SQL のマイグレーションを生成します。マイグレーションを手で書き換えません。
@@ -534,7 +570,7 @@ DB へのアクセスには Drizzle ORM を使います。スキーマを TypeSc
 - ローカルのシークレットは `.env` に置きます。Vite プラグインが Worker の変数として読み、`.gitignore` で Git から外しています。共有したい項目名は `.env.example` に書きます
 - 開発では `.dev.vars` を作りません。`.dev.vars` があると、`.env` が読まれなくなります
 - 開発サーバーでは、シェルに同じ名前の環境変数があると、`.env` より優先されます
-- 名前を `VITE_` で始めません。`VITE_` で始まる変数は Vite が画面のバンドルに埋め込み、ブラウザに出ます
+- シークレットの名前を `VITE_` で始めません。`VITE_` で始まる変数は Vite が画面のバンドルに埋め込み、ブラウザに出ます。公開してよい値（`VITE_SITE_URL`、`VITE_GA_MEASUREMENT_ID`）だけが `VITE_` で始まります
 - シークレットは `cloudflare.config.ts` の `env` に `bindings.secret()` で宣言します
 - テストと E2E には、本物のシークレットを入れません。シークレットを足すときは、次の2か所に偽の値も足します
   - Vitest: `vitest.config.ts` の `miniflare.bindings`。`.dev.vars`・`.env`・シェルの環境変数のどれよりも優先されます

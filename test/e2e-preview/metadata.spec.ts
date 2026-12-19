@@ -37,6 +37,14 @@ test.describe("メタデータとアイコン", () => {
     expect(await metaContent(page, '[property="og:title"]')).toContain("没鍋");
   });
 
+  test("Search Console の確認コードが、head の meta に出る", async ({ page }) => {
+    await page.goto("/");
+
+    expect(await metaContent(page, '[name="google-site-verification"]')).toBe(
+      "e2e-site-verification-code-0123",
+    );
+  });
+
   test("HTML に、置換されていない %VITE_ の記述が残らない", async ({ request }) => {
     const html = await (await request.get("/")).text();
 

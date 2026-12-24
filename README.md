@@ -1,6 +1,6 @@
 # 没鍋（ぼつなべ）
 
-公開 URL: 公開準備中
+公開 URL: [https://botsunabe.alnoir-apps.workers.dev/](https://botsunabe.alnoir-apps.workers.dev/)
 
 ## サービス概要
 

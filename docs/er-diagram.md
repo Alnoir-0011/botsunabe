@@ -1,6 +1,6 @@
 # ER図
 
-> Claude Docs「没ネタ闇鍋アプリ 要件定義書」の「ER図」タブを Mermaid で書き起こしたものです（2026-12-12 時点）。正本は [Claude Docs](https://claude.ai/artifact/DfDsgeJXaMtDqB1i9zA9JF) です。
+> Claude Docs「没ネタ闇鍋アプリ 要件定義書」の「ER図」タブを Mermaid で書き起こしたものです（2026-12-24 時点）。正本は [Claude Docs](https://claude.ai/artifact/DfDsgeJXaMtDqB1i9zA9JF) です。
 
 鍋の中のデータは鍋ごとに閉じ、閉じるときに記録だけがD1に残ります。
 
@@ -43,8 +43,6 @@ erDiagram
     string title "タイトル"
     string description "一言説明"
     string reason "没になった理由"
-    datetime created_at "作成日時（一覧の並び順）"
-    datetime updated_at "更新日時"
   }
 
   %% 鍋ごとの Durable Object：鍋の中のデータ
@@ -82,8 +80,8 @@ erDiagram
     string status "状態"
   }
   seasoning_vote["味付けの票（DO）"] {
-    id round_id FK "ラウンドID → ラウンド"
-    id member_id FK "参加者ID → 参加者"
+    id round_id PK, FK "ラウンドID → ラウンド"
+    id member_id PK, FK "参加者ID → 参加者"
     string seasoning "投票した味付け"
   }
   assignment["割り当て（DO）"] {
@@ -91,7 +89,12 @@ erDiagram
     id round_id FK "ラウンドID → ラウンド"
     id drawer_id FK "引く人ID → 参加者"
     id drawee_id FK "引かれる人ID → 参加者"
-    id drawn_hand_card_id FK "引いた手札ID → 手札"
+    id drawn_hand_card_id FK "引いた手札ID → 手札（空を許す）"
+  }
+  draw_slot["引く位置（DO）"] {
+    id assignment_id PK, FK "割り当てID → 割り当て"
+    int position PK "位置"
+    id hand_card_id FK "手札ID → 手札"
   }
   dish["一品（DO）"] {
     id id
@@ -118,9 +121,8 @@ erDiagram
     json result "生成結果（札ごとの使い方は除く）"
   }
   used_card_record["使われた札の記録（D1）"] {
-    id id
-    id dish_record_id FK "一品の記録ID → 一品の記録"
-    id member_record_id FK "参加記録ID → 参加記録"
+    id dish_record_id PK, FK "一品の記録ID → 一品の記録"
+    id member_record_id PK, FK "参加記録ID → 参加記録"
     string title "タイトル"
     string description "一言説明"
     string reason "没になった理由"
@@ -140,6 +142,8 @@ erDiagram
   member ||--o{ seasoning_vote : "1 : 0〜5"
   hand_card ||--o{ assignment : "1 : 0..*"
   member ||--o{ assignment : "引く人・引かれる人"
+  assignment ||--o{ draw_slot : "1 : 0..*"
+  hand_card ||--o{ draw_slot : "1 : 0..*"
   user ||--o{ member_record : "1 : 0..*"
   member_record }|--|| pot_record : "1〜4 : 1"
   pot_record ||--o{ dish_record : "1 : 0〜5"

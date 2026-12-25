@@ -77,7 +77,7 @@ flowchart LR
 
 ## ER 図
 
-15種類のデータと保存先（D1、鍋ごとの Durable Object）は、[ER 図](docs/er-diagram.md)にあります。要件は[要件定義書](docs/requirements.md)にまとめています。
+17種類のデータと保存先（D1、鍋ごとの Durable Object）は、[ER 図](docs/er-diagram.md)にあります。要件は[要件定義書](docs/requirements.md)にまとめています。
 
 ## 使用技術
 
@@ -106,7 +106,7 @@ pnpm run db:migrate:local
 pnpm run dev
 ```
 
-`.env` の埋め方と、OAuth アプリのコールバック URL は、[CLAUDE.md](CLAUDE.md) の「ローカルのシークレット」にあります。`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作ります。
+`.env` の埋め方と、OAuth アプリのコールバック URL は、[src/worker/CLAUDE.md](src/worker/CLAUDE.md) の「ローカルのシークレット」にあります。`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作ります。
 
 | コマンド | 内容 |
 | --- | --- |

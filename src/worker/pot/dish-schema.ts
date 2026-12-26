@@ -28,7 +28,7 @@ export const dishSchema = z.strictObject({
   tagline: text,
   concept: text,
   card_usages: z.array(text),
-  // 重複を断るのは、画面が機能の文を key にするため
+  // 重複を断るのは、同じ機能が並ぶ案は、機能が3つそろっていないため
   core_features: z
     .array(text)
     .length(coreFeatureCount)

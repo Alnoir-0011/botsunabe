@@ -98,6 +98,18 @@ pnpm run deploy
 
 デプロイの前に確かめるだけなら、`vite build --mode production` のあとに `cf deploy --prebuilt --mode production --dry-run` を実行します（アップロードしません）。
 
+#### 一品の本文の変換（#57。`contents` への移行が終わるまで）
+
+D1 の一品の記録を `contents` に変換する処理は、マイグレーションではないので、`pnpm run deploy` は実行しません。デプロイのあとに手動で実行します。
+
+```sh
+pnpm run db:convert-dish-contents           # 本番の未変換の件数を出す（書き込まない）
+pnpm run db:convert-dish-contents --apply   # 変換する
+pnpm run db:convert-dish-contents           # 0件を確かめる
+```
+
+`contents` だけを読むリリースと、古い3列を消すリリースは、デプロイの前に0件を確かめます。残ったまま出すと、その記録の本文が表示されなくなり、列を消すと元に戻せません。
+
 ### 5. 支出の上限とアラートを設定する
 
 通知先は、シェルの変数で渡します（コマンドの履歴以外に、リポジトリへ残さないため）。Durable Objects の上限は、新しい DO への要求、SQL、`setAlarm` を止めます。開いている WebSocket のメッセージは止まりません。保留中のアラームは、7日を超えて保留されると削除されます。

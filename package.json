@@ -22,7 +22,8 @@
     "e2e:preview-server": "VITE_SITE_URL=http://localhost:4174 VITE_GA_MEASUREMENT_ID=G-E2ETEST000 VITE_GOOGLE_SITE_VERIFICATION=e2e-site-verification-code-0123 vite build --mode e2e && vite preview --mode e2e",
     "db:generate": "drizzle-kit generate && drizzle-kit generate --config drizzle.pot.config.ts",
     "deploy": "node scripts/deploy.ts",
-    "db:migrate:local": "node scripts/migrate-local-d1.ts"
+    "db:migrate:local": "node scripts/migrate-local-d1.ts",
+    "db:convert-dish-contents": "node scripts/convert-dish-contents.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

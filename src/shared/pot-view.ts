@@ -58,6 +58,7 @@ export type DishView = {
   concept: string;
   coreFeatures: string[];
   yamiPoint: string;
+  contents: string;
 };
 
 // 割り当て（誰が誰の手札から引いたか）と、使われた札の中身は含めない。使われた札は、持ち主にだけ HTTP で返す

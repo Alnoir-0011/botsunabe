@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as d1Schema from "../db/schema.ts";
 import type { ClosingContext, ClosingStep } from "./closing.ts";
+import { contentsOf } from "./dish-contents.ts";
 import * as schema from "./schema.ts";
 
 type D1Statement = Parameters<ReturnType<typeof drizzle>["batch"]>[0][number];
@@ -64,6 +65,7 @@ export const recordPot: ClosingStep = async ({ env, db, potId }: ClosingContext)
       concept: schema.dish.concept,
       coreFeatures: schema.dish.coreFeatures,
       yamiPoint: schema.dish.yamiPoint,
+      contents: schema.dish.contents,
     })
     .from(schema.dish)
     .innerJoin(schema.round, eq(schema.round.id, schema.dish.roundId))
@@ -104,7 +106,7 @@ export const recordPot: ClosingStep = async ({ env, db, potId }: ClosingContext)
     ).map((rows) => d1.insert(d1Schema.memberRecord).values(rows).onConflictDoNothing()),
     ...chunkedByParameters(
       d1Schema.dishRecord,
-      dishes.map((dish) => ({ ...dish, potRecordId: potId })),
+      dishes.map((dish) => ({ ...dish, contents: contentsOf(dish), potRecordId: potId })),
     ).map((rows) => d1.insert(d1Schema.dishRecord).values(rows).onConflictDoNothing()),
     ...chunkedByParameters(
       d1Schema.usedCardRecord,

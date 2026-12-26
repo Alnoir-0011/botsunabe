@@ -91,6 +91,20 @@ describe("GET /api/history/:recordId", () => {
     expect(response.status).toBe(401);
   });
 
+  it("保存してある contents は、古い3列から組み立て直さずに返す", async () => {
+    const taro = await signInAs("100");
+    await seed({
+      closedAt: 1_700_000_000_000,
+      members: [{ userId: taro.userId, cards: [] }],
+      dishes: [{ round: 1, title: "一品目" }],
+    });
+    await env.DB.exec("UPDATE dish_record SET contents = '保存した本文'");
+
+    const body = await (await get(taro.cookie, `/${recordId}`)).json<PotRecordView>();
+
+    expect(body.dishes[0]?.contents).toBe("保存した本文");
+  });
+
   it("自分が参加した鍋の記録を、ラウンド順の一品と、それに使われた自分の札で返す", async () => {
     const taro = await signInAs("100");
     await seed({
@@ -116,6 +130,8 @@ describe("GET /api/history/:recordId", () => {
           concept: "一品目の構想",
           coreFeatures: ["一品目の機能1", "一品目の機能2", "一品目の機能3"],
           yamiPoint: "一品目の闇",
+          contents:
+            "## 構想\n\n一品目の構想\n\n## 主な機能\n\n- 一品目の機能1\n- 一品目の機能2\n- 一品目の機能3\n\n## 闇ポイント\n\n一品目の闇",
           usedCard: {
             title: "太郎の札2",
             description: "太郎の札2の説明",
@@ -128,6 +144,8 @@ describe("GET /api/history/:recordId", () => {
           concept: "二品目の構想",
           coreFeatures: ["二品目の機能1", "二品目の機能2", "二品目の機能3"],
           yamiPoint: "二品目の闇",
+          contents:
+            "## 構想\n\n二品目の構想\n\n## 主な機能\n\n- 二品目の機能1\n- 二品目の機能2\n- 二品目の機能3\n\n## 闇ポイント\n\n二品目の闇",
           usedCard: {
             title: "太郎の札1",
             description: "太郎の札1の説明",
@@ -217,6 +235,7 @@ describe("GET /api/history/:recordId", () => {
     expect(Object.keys(body).sort()).toEqual(["closedAt", "dishes", "id"]);
     expect(Object.keys(body.dishes[0] ?? {}).sort()).toEqual([
       "concept",
+      "contents",
       "coreFeatures",
       "round",
       "tagline",

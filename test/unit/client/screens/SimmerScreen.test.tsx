@@ -77,6 +77,8 @@ const revealFields = (decided: DecidedSeasoning) => ({
       concept: "予定時間を過ぎると暗くなる。",
       coreFeatures: ["機能A", "機能B", "機能C"],
       yamiPoint: "偉い人から暗くなる",
+      contents:
+        "## 構想\n\n予定時間を過ぎると暗くなる。\n\n## 主な機能\n\n- 機能A\n- 機能B\n- 機能C\n\n## 闇ポイント\n\n偉い人から暗くなる",
     },
   },
 });

@@ -15,6 +15,7 @@
 
 - Worker 本体とシークレットを Terraform に載せないのは、`cloudflare_workers_script` と `cf deploy` が Worker の中身を取り合うことと、シークレットが state に平文で残るためです
 - `pnpm run deploy` は、本番の変数のファイル `.secrets/production.env`（Git に入れない）を検査し（`scripts/deploy-env.ts`。未設定、`BETTER_AUTH_URL` と `VITE_SITE_URL` の不一致、`PRODUCTION_D1_ID` が UUID でないことは止める。エラーに値は出さない）、`vite build --mode production` で必ず build し直し、本番の D1 にマイグレーションを当ててから、`cf deploy --prebuilt --mode production --secrets-file` を実行します。マイグレーションを先にするのは、追加だけの変更なら、前の版のコードが動いたまま済むためです。列の削除や名前の変更は、2回に分けてデプロイします
+- 一品の本文の変換（`pnpm run db:convert-dish-contents`。#57）は、`pnpm run deploy` に含まれず、デプロイのあとに手動で実行します（手順は `infra/README.md`）
 - シークレットのファイルは `.secrets/` に置きます。`.env` は開発用のもので、本番の値を混ぜません。`cf deploy --secrets-file` は、渡したファイルの全部のキーをシークレットとしてアップロードするので、`pnpm run deploy` は、Worker のシークレット7つだけを書いた一時ファイル（JSON）を渡します。`VITE_SITE_URL` と `PRODUCTION_D1_ID` は、ビルドと設定だけに使います
 - ログは Workers Logs で、呼び出しログ（`invocationLogs`）は切っています。呼び出しログはリクエストの URL を記録するため、経路に入る招待トークン（`/api/invites/<トークン>`）が残るためです。エラーと、アプリが出すログ（エラーの名前と Drizzle のクエリだけ）は残ります。デプロイしたあと、呼び出しログが切れているかを本番で確かめます
 - 通知は、予算アラート（Terraform の `billing_budget_alert`）と、支出アラート（`cf billing spend-policies`。Workers と Durable Objects）をメールで受けます。宛先は、Git に入れない `infra/terraform.tfvars` と、シェルの変数に置きます。Durable Objects の支出上限は 10 ドル、アラートは 5 ドルです。Workers には上限を付けません（上限に達すると API 全体が止まるため）。Worker のエラー率の通知（`workers_observability_alert`）は、絞り込み条件を確かめてから足します

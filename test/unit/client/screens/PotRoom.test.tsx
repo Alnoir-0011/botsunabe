@@ -93,7 +93,14 @@ describe("potRoomStage", () => {
           decided: { seasoning: "kids", lot: null, tally: [] },
         },
         reveal: {
-          dish: { title: "一品", tagline: "", concept: "", coreFeatures: [], yamiPoint: "" },
+          dish: {
+            title: "一品",
+            tagline: "",
+            concept: "",
+            coreFeatures: [],
+            yamiPoint: "",
+            contents: "",
+          },
         },
       }),
       stage: "draw",

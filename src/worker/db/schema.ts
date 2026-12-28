@@ -74,6 +74,8 @@ export const dishRecord = sqliteTable(
     concept: text("concept").notNull(),
     coreFeatures: text("core_features").notNull(),
     yamiPoint: text("yami_point").notNull(),
+    // default があるのは、この列を知らない前の版の Worker も、書き込めるようにするため
+    contents: text("contents").notNull().default(""),
   },
   (table) => [
     uniqueIndex("dish_record_pot_record_id_round_number_unique").on(

@@ -204,6 +204,8 @@ export const dish = sqliteTable(
     cardUsages: text("card_usages").notNull(),
     coreFeatures: text("core_features").notNull(),
     yamiPoint: text("yami_point").notNull(),
+    // default があるのは、この列を知らない前の版の Worker も、書き込めるようにするため
+    contents: text("contents").notNull().default(""),
     promptVersion: text("prompt_version").notNull(),
     model: text("model").notNull(),
   },

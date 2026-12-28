@@ -1,3 +1,4 @@
+import Markdown from "react-markdown";
 import type { DishView } from "../../shared/pot-view.ts";
 
 // 実食（S-06）と鍋の記録（S-10）で、一品の中身を同じ見た目にするための部品。
@@ -8,18 +9,19 @@ export function DishDetails({ dish, Heading = "h2" }: { dish: DishView; Heading?
     <>
       <Heading className="mt-1 break-words text-2xl font-bold">{dish.title}</Heading>
       <p className="mt-1 break-words">{dish.tagline}</p>
-      <Sub className="mt-4 font-bold">構想</Sub>
-      <p className="mt-1 break-words whitespace-pre-line">{dish.concept}</p>
-      <Sub className="mt-4 font-bold">主な機能</Sub>
-      <ul className="mt-1 list-disc pl-5">
-        {dish.coreFeatures.map((feature) => (
-          <li key={feature} className="break-words">
-            {feature}
-          </li>
-        ))}
-      </ul>
-      <Sub className="mt-4 font-bold">闇ポイント</Sub>
-      <p className="mt-1 break-words">{dish.yamiPoint}</p>
+      {/* 許す要素を絞るのは、札の文が AI を通って混ざるため。記号はサーバーで無害化しているが、画面でもリンクと画像を出さない */}
+      <Markdown
+        allowedElements={["h2", "p", "ul", "li", "br"]}
+        unwrapDisallowed
+        components={{
+          h2: ({ children }) => <Sub className="mt-4 font-bold">{children}</Sub>,
+          p: ({ children }) => <p className="mt-1 break-words">{children}</p>,
+          ul: ({ children }) => <ul className="mt-1 list-disc pl-5">{children}</ul>,
+          li: ({ children }) => <li className="break-words">{children}</li>,
+        }}
+      >
+        {dish.contents}
+      </Markdown>
     </>
   );
 }

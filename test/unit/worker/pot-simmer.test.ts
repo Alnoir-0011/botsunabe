@@ -6,6 +6,7 @@ import { origin, signIn } from "@test/worker/sign-in.ts";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PotView } from "@/shared/pot-view.ts";
+import { buildDishContents } from "@/worker/pot/dish-contents.ts";
 import { maxSimmerAttempts } from "@/worker/pot/simmer.ts";
 
 const handSize = 3;
@@ -605,6 +606,11 @@ describe("実食", () => {
           concept: dishFor(3).concept,
           coreFeatures: dishFor(3).core_features,
           yamiPoint: dishFor(3).yami_point,
+          contents: buildDishContents({
+            concept: dishFor(3).concept,
+            coreFeatures: dishFor(3).core_features,
+            yamiPoint: dishFor(3).yami_point,
+          }),
         },
       });
     }

@@ -1,0 +1,1 @@
+ALTER TABLE `dish_record` ADD `contents` text DEFAULT '' NOT NULL;

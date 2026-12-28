@@ -55,9 +55,6 @@ export type SimmerProgress = { burnt: boolean; resimmered: boolean };
 export type DishView = {
   title: string;
   tagline: string;
-  concept: string;
-  coreFeatures: string[];
-  yamiPoint: string;
   contents: string;
 };
 

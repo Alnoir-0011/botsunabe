@@ -10,7 +10,7 @@ const renderDish = (
   render(
     <DishDetails
       Heading={Heading}
-      dish={{ title: "名前", tagline: "一言", ...parts, contents: buildDishContents(parts) }}
+      dish={{ title: "名前", tagline: "一言", contents: buildDishContents(parts) }}
     />,
   );
 
@@ -48,7 +48,6 @@ describe("一品の中身", () => {
         dish={{
           title: "名前",
           tagline: "一言",
-          ...parts,
           contents: "[リンク](https://example.com) ![画像](https://example.com/a.png)",
         }}
       />,

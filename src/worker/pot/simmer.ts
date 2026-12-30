@@ -15,8 +15,6 @@ import {
   type SimmerCard,
 } from "./simmer-prompt.ts";
 
-export const simmerModel = "gpt-6-luna";
-
 // 1回の煮込みで OpenAI へ送れる回数。
 // 自動で再試行するのは、一品が Moderation に引っかかったときの1回だけ（別のプロンプトで送る）。
 // ほかの失敗を自動で再試行しないのは、OpenAI の一時的な障害でも、再試行するかを奉行の判断（煮込み直し）にして、呼び出しを抑えるため
@@ -42,7 +40,11 @@ export type SimmerFailureKind =
 
 // メッセージを持たないのは、OpenAI のエラーや検査の失敗の文に、札の文が入りうるため。ログには種類だけを出す
 export class SimmerFailure extends Error {
-  constructor(readonly kind: SimmerFailureKind) {
+  // status は、OpenAI が返した HTTP の状態。通信の失敗や打ち切りでは undefined
+  constructor(
+    readonly kind: SimmerFailureKind,
+    readonly status?: number,
+  ) {
     super(kind);
     this.name = "SimmerFailure";
   }
@@ -54,7 +56,20 @@ export type GeneratedDish = {
   promptVersion: string;
 };
 
-type SimmerEnv = Pick<Env, "OPENAI_API_KEY" | "OPENAI_BASE_URL">;
+type SimmerEnv = Pick<
+  Env,
+  "OPENAI_API_KEY" | "OPENAI_BASE_URL" | "OPENAI_MODEL" | "OPENAI_REASONING_EFFORT"
+>;
+
+type ModelSettings = { model: string; effort: OpenAI.ReasoningEffort };
+
+// 値をここで検査しないのは、cloudflare.config.ts が、ビルドの時点で検査するため
+function modelSettingsOf(env: SimmerEnv): ModelSettings {
+  return {
+    model: env.OPENAI_MODEL,
+    effort: env.OPENAI_REASONING_EFFORT as OpenAI.ReasoningEffort,
+  };
+}
 
 // 自動の再試行を SDK に任せない（maxRetries: 0）のは、再試行の回数を、鍋が数える試行（上限3回）にそろえるため。
 // SDK の再試行が重なると、1回の煮込みで、数えていない呼び出しが増える
@@ -64,6 +79,7 @@ function createClient(env: SimmerEnv): OpenAI {
 
 async function requestDish(
   client: OpenAI,
+  { model, effort }: ModelSettings,
   seasoning: SeasoningId,
   cards: readonly SimmerCard[],
   variant: PromptVariant,
@@ -73,10 +89,10 @@ async function requestDish(
   try {
     const response = await client.responses.create(
       {
-        model: simmerModel,
+        model,
         instructions: prompt.instructions,
         input: prompt.input,
-        reasoning: { effort: "low" },
+        reasoning: { effort },
         // 保存しないのは、札の文を、OpenAI の側に残さないため
         store: false,
         text: {
@@ -90,7 +106,11 @@ async function requestDish(
     }
     output = response.output_text;
   } catch (error) {
-    throw error instanceof SimmerFailure ? error : new SimmerFailure("request");
+    if (error instanceof SimmerFailure) {
+      throw error;
+    }
+    const status = error instanceof OpenAI.APIError ? error.status : undefined;
+    throw new SimmerFailure("request", status);
   }
   let parsed: unknown;
   try {
@@ -142,17 +162,18 @@ async function ensureAppropriate(client: OpenAI, dish: DishOutput): Promise<void
 
 async function produceDish(
   client: OpenAI,
+  settings: ModelSettings,
   seasoning: SeasoningId,
   cards: readonly SimmerCard[],
   variant: PromptVariant,
 ): Promise<GeneratedDish> {
-  const dish = await requestDish(client, seasoning, cards, variant);
+  const dish = await requestDish(client, settings, seasoning, cards, variant);
   // 出力の Moderation より先に確かめるのは、原文を写した一品を、無駄に分類にかけないため
   if (quotesCard(publicDishTexts(dish), cards)) {
     throw new SimmerFailure("quote");
   }
   await ensureAppropriate(client, dish);
-  return { dish, model: simmerModel, promptVersion: promptVersionOf(variant) };
+  return { dish, model: settings.model, promptVersion: promptVersionOf(variant) };
 }
 
 export async function generateDish(
@@ -162,7 +183,7 @@ export async function generateDish(
 ): Promise<GeneratedDish> {
   const client = createClient(env);
   await ensureCardsAppropriate(client, cards);
-  return produceDish(client, seasoning, cards, "standard");
+  return produceDish(client, modelSettingsOf(env), seasoning, cards, "standard");
 }
 
 // 一品が Moderation に引っかかったあとの再試行。同じプロンプトで送り直しても、同じ方向の案が返りやすいため、
@@ -172,5 +193,5 @@ export async function regenerateDishSafely(
   seasoning: SeasoningId,
   cards: readonly SimmerCard[],
 ): Promise<GeneratedDish> {
-  return produceDish(createClient(env), seasoning, cards, "safer");
+  return produceDish(createClient(env), modelSettingsOf(env), seasoning, cards, "safer");
 }

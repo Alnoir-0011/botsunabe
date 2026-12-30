@@ -1,6 +1,8 @@
 import { bindings, defineConfig, exports } from "cf/config";
+import { loadEnv } from "vite";
 import { E2E_OPENAI_BASE_URL } from "./scripts/e2e-openai-stub.ts";
 import { LOCAL_D1_ID } from "./scripts/local-d1.ts";
+import { openAiVariablesFor, parseOpenAiSettings } from "./scripts/openai-settings.ts";
 import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
 
 // 環境変数にするのは、本番の変数（.secrets/production.env）を1か所にそろえるため。
@@ -11,6 +13,17 @@ function productionD1Id(): string {
     throw new Error("PRODUCTION_D1_ID が未設定です（.secrets/production.env）");
   }
   return id;
+}
+
+// 開発で process.env でなく loadEnv を使うのは、設定ファイルの評価に .env の値が入らないため
+function openAiBindings(mode: string | undefined) {
+  const { model, reasoningEffort } = parseOpenAiSettings(
+    openAiVariablesFor(mode, process.env, () => loadEnv("development", process.cwd(), "OPENAI_")),
+  );
+  return {
+    OPENAI_MODEL: bindings.text(model),
+    OPENAI_REASONING_EFFORT: bindings.text(reasoningEffort),
+  };
 }
 
 export default defineConfig(({ mode }) => ({
@@ -73,6 +86,7 @@ export default defineConfig(({ mode }) => ({
       OPENAI_BASE_URL: bindings.text(
         mode === "e2e" ? E2E_OPENAI_BASE_URL : "https://api.openai.com/v1",
       ),
+      ...openAiBindings(mode),
       BETTER_AUTH_SECRET: bindings.secret(),
       BETTER_AUTH_URL: bindings.secret(),
       GITHUB_CLIENT_ID: bindings.secret(),

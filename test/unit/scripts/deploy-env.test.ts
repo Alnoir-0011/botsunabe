@@ -24,6 +24,8 @@ describe("本番の変数の検査", () => {
       databaseId,
       measurementId: "",
       siteVerification: "",
+      openAiModel: "gpt-6-luna",
+      openAiReasoningEffort: "low",
     });
   });
 
@@ -100,6 +102,38 @@ describe("Search Console の確認コード（本番の変数）", () => {
     const variables = { ...validVariables(), VITE_GOOGLE_SITE_VERIFICATION: "<meta>" };
 
     expect(() => parseProductionVariables(variables)).toThrow("VITE_GOOGLE_SITE_VERIFICATION");
+  });
+});
+
+describe("OpenAI の設定（本番の変数）", () => {
+  it("指定したモデルと effort を返す", () => {
+    const variables = {
+      ...validVariables(),
+      OPENAI_MODEL: "gpt-6.1-terra",
+      OPENAI_REASONING_EFFORT: "medium",
+    };
+
+    expect(parseProductionVariables(variables)).toMatchObject({
+      openAiModel: "gpt-6.1-terra",
+      openAiReasoningEffort: "medium",
+    });
+  });
+
+  it("対応していない effort は、デプロイ前に拒否する", () => {
+    const variables = { ...validVariables(), OPENAI_REASONING_EFFORT: "Low" };
+
+    expect(() => parseProductionVariables(variables)).toThrow("OPENAI_REASONING_EFFORT");
+  });
+
+  it("シークレットには含めない", () => {
+    const secrets = pickWorkerSecrets({
+      ...validVariables(),
+      OPENAI_MODEL: "gpt-6.1-terra",
+      OPENAI_REASONING_EFFORT: "medium",
+    });
+
+    expect(secrets).not.toHaveProperty("OPENAI_MODEL");
+    expect(secrets).not.toHaveProperty("OPENAI_REASONING_EFFORT");
   });
 });
 

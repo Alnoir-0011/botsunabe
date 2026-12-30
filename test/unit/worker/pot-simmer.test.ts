@@ -7,7 +7,7 @@ import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PotView } from "@/shared/pot-view.ts";
 import { buildDishContents } from "@/worker/pot/dish-contents.ts";
-import { maxSimmerAttempts } from "@/worker/pot/simmer.ts";
+import { generateDish, maxSimmerAttempts, regenerateDishSafely } from "@/worker/pot/simmer.ts";
 
 const handSize = 3;
 
@@ -323,6 +323,38 @@ describe("煮込みの結果", () => {
         },
       },
     });
+  });
+
+  it("環境変数のモデルと effort で生成を要求し、使ったモデルとして返す", async () => {
+    const requests = stubOpenAi();
+
+    const generated = await generateDish(
+      { ...env, OPENAI_MODEL: "gpt-6.1-terra", OPENAI_REASONING_EFFORT: "medium" },
+      "junkApp",
+      [{ title: "札", description: "説明", reason: "理由" }],
+    );
+
+    expect(requests.responses[0]).toMatchObject({
+      model: "gpt-6.1-terra",
+      reasoning: { effort: "medium" },
+    });
+    expect(generated.model).toBe("gpt-6.1-terra");
+  });
+
+  it("Moderation 後の送り直しも、環境変数のモデルと effort を使う", async () => {
+    const requests = stubOpenAi();
+
+    const generated = await regenerateDishSafely(
+      { ...env, OPENAI_MODEL: "gpt-6.1-terra", OPENAI_REASONING_EFFORT: "medium" },
+      "junkApp",
+      [{ title: "札", description: "説明", reason: "理由" }],
+    );
+
+    expect(requests.responses[0]).toMatchObject({
+      model: "gpt-6.1-terra",
+      reasoning: { effort: "medium" },
+    });
+    expect(generated.model).toBe("gpt-6.1-terra");
   });
 
   it("生成した一品を Moderation に通す", async () => {
@@ -938,6 +970,11 @@ describe("煮込みの秘匿", () => {
 
     const output = JSON.stringify(logged.mock.calls);
     expect(output).toContain("simmer failed");
+    expect(logged).toHaveBeenCalledWith("simmer failed", "request", {
+      status: 500,
+      model: "gpt-6-luna",
+      effort: "low",
+    });
     expect(output).not.toContain("秘密");
     expect(output).not.toContain("タイトル");
     logged.mockRestore();

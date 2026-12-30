@@ -97,7 +97,7 @@
 
 ### 煮込む（F-09）と実食（F-10）
 
-味付けが決まると、鍋の DO が OpenAI（公式 SDK `openai`、モデル `gpt-6-luna`、`reasoning.effort: low`、`store: false`）を呼んで一品を作ります。通信は HTTP リクエストの中でなく、アラームの中で行います（`Pot.runSimmer`）。投票の応答を、最大60秒の生成で止めないためです。
+味付けが決まると、鍋の DO が OpenAI（公式 SDK `openai`、モデルと `reasoning.effort` は環境変数（既定は `gpt-6-luna` と `low`）、`store: false`）を呼んで一品を作ります。通信は HTTP リクエストの中でなく、アラームの中で行います（`Pot.runSimmer`）。投票の応答を、最大60秒の生成で止めないためです。
 
 - `settleSeasoning` が `round.seasoning` と `round.status = simmering` を同じ書き込みで決め、`nextAlarmAt` が「一品も焦げもない煮込み」を見つけるとアラームをすぐ鳴らします。
 - 1回の煮込みで送れるのは、通常は1回だけで、**失敗しても自動では再試行しません**。例外は、生成した一品が Moderation に引っかかったときだけで、別のプロンプトで1回送り直します（`maxSimmerAttempts` は2。次の項）。OpenAI の一時的な障害でも、再試行するかは奉行の判断（煮込み直し。F-11）にして、呼び出しを抑えるためです。待たずにその場で `burnt` にします。送る前に `round.simmer_attempts` を数えて保存するので、DO が再起動してアラームが再実行されても超えません（試行を使い切った煮込みは、OpenAI を呼ばずに焦げになります）。試行を数える前後の保存が失敗したときは、OpenAI を呼ばず、60秒（`simmerUnexpectedErrorDelayMs`）空けます。待ちはメモリ（`Pot.simmerNotBefore`）に持ち、休止で消えても、試行の上限は保存した回数が守ります。CHECK 制約にしないのは、SQLite では制約の追加が表の作り直しになり、外部キーの `cascade` で割り当てと票が消えるためです。
@@ -108,6 +108,7 @@
 - OpenAI へ送る札は名前なしで、`<`、`>`、`&` をエスケープして `<cards>` に入れます。エラーのログには失敗の種類（`SimmerFailure.kind`）だけを出します。
 - ビューの `simmer` 段階は `draw` と `seasoning` も持ちます。同率1位の演出（投票結果とルーレット）を、投票の最中から見ていた画面が見終わるまで S-05 に留めるためです（`DrawScreen` の `DrawRoom`）。確定のあとに開いた画面、動きを減らす設定の人は、すぐ S-06 になります。
 - `OPENAI_API_KEY` は `bindings.secret()`、`OPENAI_BASE_URL` は `bindings.text()` です。E2E（mode `e2e`）だけ、`scripts/e2e-openai-stub.ts` のスタブ（`test/e2e/support/openai-stub.ts`）へ向けます。`.dev.vars.e2e` では text の値を上書きできないためです。
+- モデルと effort は `OPENAI_MODEL`、`OPENAI_REASONING_EFFORT` の `bindings.text()` で、`scripts/openai-settings.ts` が既定値を補い、effort の値を検査します。開発は `.env`、本番は `.secrets/production.env` に書き、本番はデプロイで反映します。テストと E2E は常に既定値です。モデル名の誤りと、モデルが対応しない effort は、検査できず、煮込みが焦げになります。生成の呼び出しの失敗は、ログに HTTP の状態、モデル、effort を出して、区別できるようにします。
 - テストは、`test/support/worker/openai.ts` の `stubOpenAi()` で差し替えます。味付けが決まるたびにアラームが OpenAI を呼ぶので、`mock-network.ts` が既定の応答を用意します。
 - **実食（`stage: "reveal"`）。** 全員のビューに、一品（title、tagline、concept、core_features、yami_point）だけを公開します。**割り当て（誰が誰の手札から引いたか）は、実食でも公開しません**（Issue #14 と、もとの要件定義書の F-10 からの変更。Claude Docs は更新済みです）。card_usages、札の中身、各種 ID も含めません。画面は `RevealScreen` で、奉行にだけ「次のラウンドへ」（最終ラウンドでは「結果を見る」）を出します（F-12）。
 - **一品の本文は `contents`（Markdown）に移している途中です（#57）。** 構想、主な機能、闇ポイントを、サーバーが `buildDishContents`（`src/worker/pot/dish-contents.ts`）で1つの Markdown にして保存し、ビューは `contents` と古い3項目の両方を返します。画面は `contents` だけを表示します（`DishDetails` の react-markdown。許す要素は見出し、段落、箇条書き、改行だけ）。古い3列への書き込みは、リリース3で列を消すまで続けます。`contents` が空の一品（列を足す前の版が作ったもの）は、`contentsOf` が古い3列から組み立てます。D1 の今ある記録は、マイグレーションでなく、本番へのデプロイのあとに手動で `pnpm run db:convert-dish-contents --apply` を実行して変換します（`--apply` を付けなければ、件数を出すだけで書き込みません。手順は `infra/README.md`）。組み立てを SQL で二重に書かず、`contentsOf` を使うためです。`cf d1 query` がローカルの D1 に使えないので、本番専用です（開発用の DB の未変換の行は、読むときに組み立てて表示されます）

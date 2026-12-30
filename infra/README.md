@@ -50,6 +50,9 @@ D1 は `prevent_destroy` を付けています。作り直すと中のデータ�
 
 ```sh
 OPENAI_API_KEY=
+# 任意。空なら gpt-6-luna と low。値を変えたら、本番で1回煮込んで確かめる
+OPENAI_MODEL=
+OPENAI_REASONING_EFFORT=
 BETTER_AUTH_SECRET=
 BETTER_AUTH_URL=https://botsunabe.<アカウントのサブドメイン>.workers.dev
 GITHUB_CLIENT_ID=

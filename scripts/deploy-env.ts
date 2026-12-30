@@ -1,3 +1,4 @@
+import { parseOpenAiSettings } from "./openai-settings.ts";
 import { parseSiteUrl } from "./site-url.ts";
 import { parseSiteVerification } from "./site-verification.ts";
 
@@ -37,6 +38,8 @@ export function parseProductionVariables(variables: Record<string, string | unde
   databaseId: string;
   measurementId: string;
   siteVerification: string;
+  openAiModel: string;
+  openAiReasoningEffort: string;
 } {
   const missing = requiredProductionVariables.filter((name) => !variables[name]);
   if (missing.length > 0) {
@@ -58,7 +61,10 @@ export function parseProductionVariables(variables: Record<string, string | unde
   if (measurementId !== "" && !measurementIdPattern.test(measurementId)) {
     throw new Error("VITE_GA_MEASUREMENT_ID が測定 ID（G-XXXXXXXXXX）の形ではありません");
   }
+  const openAi = parseOpenAiSettings(variables);
   return {
+    openAiModel: openAi.model,
+    openAiReasoningEffort: openAi.reasoningEffort,
     siteUrl,
     databaseId,
     measurementId,

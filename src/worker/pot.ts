@@ -1911,8 +1911,17 @@ export class Pot extends DurableObject<Env> {
       .run();
   }
 
-  // 失敗はログに種類だけを出す。エラーのメッセージには、札の文が入りうるため
+  // エラーのメッセージを出さないのは、札の文が入りうるため。
+  // 生成の呼び出しの失敗にだけ状態と設定を足すのは、モデル名や effort の誤りを、OpenAI の障害と区別するため
   private logSimmerFailure(error: unknown): void {
+    if (error instanceof SimmerFailure && error.kind === "request") {
+      console.error("simmer failed", error.kind, {
+        status: error.status,
+        model: this.env.OPENAI_MODEL,
+        effort: this.env.OPENAI_REASONING_EFFORT,
+      });
+      return;
+    }
     console.error("simmer failed", error instanceof SimmerFailure ? error.kind : "unknown");
   }
 

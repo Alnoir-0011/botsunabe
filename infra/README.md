@@ -152,6 +152,7 @@ Workers には上限（`usage_block`）を付けません。上限に達する�
 ### ロールバック
 
 - **Worker:** 前の版へ戻します。`cf workers versions list` で版を確かめ、`cf workers deployments create` で前の版を 100% にします（引数は `--help` で確かめます）。Durable Object のクラスを変えた版をまたぐ戻しは、できません。
+- **`contents` を足す前の版（#58 の公開より前）には戻しません。** その版が作る一品は `contents` が空で、今の版に出し直すと本文が表示されません。戻した場合は、最後の鍋が消える（49時間30分）のを待ってから出し直し、`pnpm run db:convert-dish-contents --apply` を実行します。
 - **D1:** Time Travel で、30日以内の任意の分に戻せます（Workers Paid）。上書きの操作なので、戻す前に `cf d1 time-travel get-bookmark` で今の位置を控えます（戻しを取り消せます）。
 
 ```sh

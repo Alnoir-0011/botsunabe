@@ -1,23 +1,7 @@
-import { runInDurableObject } from "cloudflare:test";
-import { env } from "cloudflare:workers";
 import { dishFor } from "@test/worker/openai.ts";
-import {
-  connect,
-  type GamePot,
-  linkMembersToUsers,
-  nextRound,
-  playRound,
-  sql,
-  startedPot,
-  stubOf,
-  viewOf,
-} from "@test/worker/pot-game.ts";
-import { drizzle } from "drizzle-orm/durable-sqlite";
-import { migrate } from "drizzle-orm/durable-sqlite/migrator";
+import { connect, playRound, sql, startedPot, viewOf } from "@test/worker/pot-game.ts";
 import { describe, expect, it, vi } from "vitest";
 import { buildDishContents } from "@/worker/pot/dish-contents.ts";
-import migrations from "@/worker/pot/migrations/migrations.js";
-import { recordPot } from "@/worker/pot/record-pot.ts";
 
 const dish = dishFor(2);
 const contents = buildDishContents({
@@ -26,37 +10,7 @@ const contents = buildDishContents({
   yamiPoint: dish.yami_point,
 });
 
-// contents の列がない版の鍋に戻してから、今の版のマイグレーションを当て直す
-const upgradeFromPreviousVersion = (pot: GamePot) =>
-  runInDurableObject(stubOf(pot.potId), async (_instance, state) => {
-    state.storage.sql.exec("ALTER TABLE dish DROP COLUMN contents");
-    state.storage.sql.exec(
-      "DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)",
-    );
-    await migrate(drizzle(state.storage), migrations);
-  });
-
-describe("contents の列がない版で作った一品", () => {
-  it("実食、結果、記録の保存を、古い3列から組み立てた contents で続けられる", async () => {
-    const pot = await startedPot(2, { rounds: 1 });
-    await playRound(pot);
-    await upgradeFromPreviousVersion(pot);
-
-    const view = await viewOf(pot, pot.host);
-    expect(view.stage === "reveal" && view.reveal.dish.contents).toBe(contents);
-
-    expect((await nextRound(pot)).status).toBe(204);
-    expect((await viewOf(pot, pot.host)).stage).toBe("result");
-    await linkMembersToUsers(pot);
-    await runInDurableObject(stubOf(pot.potId), (_instance, state) =>
-      recordPot({ env, db: drizzle(state.storage), potId: pot.potId }),
-    );
-    const record = await env.DB.prepare("SELECT contents FROM dish_record WHERE pot_record_id = ?")
-      .bind(pot.potId)
-      .first();
-    expect(record).toEqual({ contents });
-  });
-
+describe("前の版の Worker に戻したときの一品の保存", () => {
   it("前の版と同じ列だけで、一品を保存できる", async () => {
     const pot = await startedPot(2, { rounds: 1 });
 
@@ -80,7 +34,7 @@ describe("一品の保存", () => {
 });
 
 describe("一品の配信", () => {
-  it("contents と古い3項目の両方を送り、card_usages と割り当てを送らない", async () => {
+  it("本文は contents だけを送り、古い3項目、card_usages、割り当てを送らない", async () => {
     const pot = await startedPot(2);
     const { ws, received } = await connect(pot, pot.host);
     await playRound(pot);
@@ -95,13 +49,12 @@ describe("一品の配信", () => {
     expect(view.stage === "reveal" && view.reveal.dish).toEqual({
       title: dish.title,
       tagline: dish.tagline,
-      concept: dish.concept,
-      coreFeatures: dish.core_features,
-      yamiPoint: dish.yami_point,
       contents,
     });
     const sent = [JSON.stringify(view), ...received].join("\n");
-    expect(sent).not.toContain("card_usages");
+    for (const key of ["concept", "coreFeatures", "yamiPoint", "card_usages"]) {
+      expect(sent).not.toContain(`"${key}"`);
+    }
     expect(sent).not.toContain(dish.card_usages[0]);
     const assignments = await sql<{ id: string }>(pot.potId, "SELECT id FROM assignment");
     for (const { id } of assignments) {

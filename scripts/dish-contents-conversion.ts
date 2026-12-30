@@ -1,4 +1,4 @@
-import { contentsOf } from "../src/worker/pot/dish-contents.ts";
+import { buildDishContents } from "../src/worker/pot/dish-contents.ts";
 
 export type Statement = { sql: string; params: string[] };
 
@@ -32,15 +32,16 @@ function text(row: Record<string, unknown>, column: string): string {
 
 function update(row: Record<string, unknown>): Statement {
   const id = text(row, "id");
-  const dish = {
-    contents: "",
-    concept: text(row, "concept"),
-    coreFeatures: text(row, "core_features"),
-    yamiPoint: text(row, "yami_point"),
-  };
+  const concept = text(row, "concept");
+  const coreFeatures = text(row, "core_features");
+  const yamiPoint = text(row, "yami_point");
   let contents: string;
   try {
-    contents = contentsOf(dish);
+    contents = buildDishContents({
+      concept,
+      coreFeatures: JSON.parse(coreFeatures) as string[],
+      yamiPoint,
+    });
   } catch {
     // 元の例外を添えないのは、JSON.parse のメッセージに、読んだ値の一部が入るため
     throw new Error(`dish_record の ${id} を組み立てられません（core_features を確かめる）`);

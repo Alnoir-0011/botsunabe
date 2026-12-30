@@ -17,9 +17,6 @@ const record: PotRecordView = {
       round: 1,
       title: "寝落ち会議室",
       tagline: "会議が長引くほど暗くなる",
-      concept: "予定を過ぎると画面が暗くなる。",
-      coreFeatures: ["画面が暗くなる", "声が小さくなる", "議事録は寝言"],
-      yamiPoint: "偉い人から暗くなる",
       contents:
         "## 構想\n\n予定を過ぎると画面が暗くなる。\n\n## 主な機能\n\n- 画面が暗くなる\n- 声が小さくなる\n- 議事録は寝言\n\n## 闇ポイント\n\n偉い人から暗くなる",
       usedCard: { title: "太郎の札", description: "太郎の説明" },
@@ -28,9 +25,6 @@ const record: PotRecordView = {
       round: 2,
       title: "二品目の案",
       tagline: "二品目の一言",
-      concept: "二品目の構想",
-      coreFeatures: ["機能A", "機能B", "機能C"],
-      yamiPoint: "二品目の闇",
       contents:
         "## 構想\n\n二品目の構想\n\n## 主な機能\n\n- 機能A\n- 機能B\n- 機能C\n\n## 闇ポイント\n\n二品目の闇",
       usedCard: null,

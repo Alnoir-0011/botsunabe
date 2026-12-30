@@ -24,7 +24,7 @@ import type {
 import { type SeasoningId, seasoningIds } from "../shared/seasoning.ts";
 import { closingSteps } from "./pot/closing.ts";
 import { pickDerangement } from "./pot/derangement.ts";
-import { buildDishContents, contentsOf } from "./pot/dish-contents.ts";
+import { buildDishContents } from "./pot/dish-contents.ts";
 import { selectDrawableHandIds } from "./pot/drawable-hands.ts";
 import { copyHandsToStash } from "./pot/handover.ts";
 import { parseClientMessage } from "./pot/messages.ts";
@@ -1657,10 +1657,7 @@ export class Pot extends DurableObject<Env> {
     return {
       title: dish.title,
       tagline: dish.tagline,
-      concept: dish.concept,
-      coreFeatures: JSON.parse(dish.coreFeatures) as string[],
-      yamiPoint: dish.yamiPoint,
-      contents: contentsOf(dish),
+      contents: dish.contents,
     };
   }
 

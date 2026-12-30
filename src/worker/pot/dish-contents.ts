@@ -21,20 +21,3 @@ export function buildDishContents({ concept, coreFeatures, yamiPoint }: DishPart
     escapeMarkdown(yamiPoint),
   ].join("\n\n");
 }
-
-// 空を許すのは、列を足す前の一品（鍋の中の一品と、切り替え中に前の版が書いた記録）が、古い3列にしか中身を持たないため
-export function contentsOf(dish: {
-  contents: string;
-  concept: string;
-  coreFeatures: string;
-  yamiPoint: string;
-}): string {
-  return (
-    dish.contents ||
-    buildDishContents({
-      concept: dish.concept,
-      coreFeatures: JSON.parse(dish.coreFeatures) as string[],
-      yamiPoint: dish.yamiPoint,
-    })
-  );
-}

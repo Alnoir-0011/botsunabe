@@ -5,7 +5,6 @@ import { Hono } from "hono";
 import { type HistoryPage, type PotRecordView, potRecordIdPattern } from "../shared/pot-record.ts";
 import { requireUser } from "./auth/require-user.ts";
 import * as schema from "./db/schema.ts";
-import { contentsOf } from "./pot/dish-contents.ts";
 
 const pageSize = 20;
 
@@ -108,9 +107,6 @@ export const history = new Hono<{ Variables: { userId: string } }>()
         round: schema.dishRecord.roundNumber,
         title: schema.dishRecord.title,
         tagline: schema.dishRecord.tagline,
-        concept: schema.dishRecord.concept,
-        coreFeatures: schema.dishRecord.coreFeatures,
-        yamiPoint: schema.dishRecord.yamiPoint,
         contents: schema.dishRecord.contents,
         usedTitle: schema.usedCardRecord.title,
         usedDescription: schema.usedCardRecord.description,
@@ -132,10 +128,7 @@ export const history = new Hono<{ Variables: { userId: string } }>()
         round: row.round,
         title: row.title,
         tagline: row.tagline,
-        concept: row.concept,
-        coreFeatures: JSON.parse(row.coreFeatures) as string[],
-        yamiPoint: row.yamiPoint,
-        contents: contentsOf(row),
+        contents: row.contents,
         usedCard:
           row.usedTitle === null
             ? null

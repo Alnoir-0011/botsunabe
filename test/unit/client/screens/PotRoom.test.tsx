@@ -96,9 +96,6 @@ describe("potRoomStage", () => {
           dish: {
             title: "一品",
             tagline: "",
-            concept: "",
-            coreFeatures: [],
-            yamiPoint: "",
             contents: "",
           },
         },

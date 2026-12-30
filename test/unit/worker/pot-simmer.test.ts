@@ -603,9 +603,6 @@ describe("実食", () => {
         dish: {
           title: dishFor(3).title,
           tagline: dishFor(3).tagline,
-          concept: dishFor(3).concept,
-          coreFeatures: dishFor(3).core_features,
-          yamiPoint: dishFor(3).yami_point,
           contents: buildDishContents({
             concept: dishFor(3).concept,
             coreFeatures: dishFor(3).core_features,

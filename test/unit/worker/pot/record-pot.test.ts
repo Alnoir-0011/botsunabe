@@ -16,6 +16,7 @@ import {
 } from "@test/worker/pot-game.ts";
 import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildDishContents } from "@/worker/pot/dish-contents.ts";
 import { recordPot } from "@/worker/pot/record-pot.ts";
 
 beforeEach(async () => {
@@ -139,6 +140,11 @@ describe("鍋の記録を書き写す", () => {
       title: "寝落ち会議室",
       tagline: "会議が長引くほど画面が暗くなるビデオ会議",
       yami_point: "一番偉い人の画面から先に暗くなる",
+      contents: buildDishContents({
+        concept: dishFor(2).concept,
+        coreFeatures: dishFor(2).core_features,
+        yamiPoint: dishFor(2).yami_point,
+      }),
     });
     expect(JSON.parse(String(dishes[0]?.core_features))).toEqual([
       "延長1分ごとに画面が暗くなる",
